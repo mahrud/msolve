@@ -380,6 +380,101 @@ void free_module_frame_result_data(
         int32_t **betti
         );
 
+/* --------------------------------------------------------------------- *
+ *  Nonminimal free resolutions and syzygies
+ *
+ *    RES_SYZ_OF_GB     syzygies of the Gröbner basis of the submodule.
+ *                      This is what the Schreyer frame produces and what
+ *                      the resolution is built out of; d_1 is the Gröbner
+ *                      basis and d_2 its first syzygies.
+ *
+ *  The result is a complex of free modules
+ *
+ *      F_0 <-- F_1 <-- ... <-- F_{nlevels-1},
+ *
+ *  reported as
+ *
+ *    ranks   nlevels entries, the rank of each F_i
+ *    degs    sum(ranks) entries, the degree of every generator of every
+ *            F_i, concatenated level by level; shifted so that the
+ *            smallest row degree is zero, exactly as in export_module_f4
+ *    dlen    one entry per generator of F_1, ..., F_{nlevels-1}, again
+ *            concatenated level by level: the number of terms of that
+ *            column of the differential
+ *    dexp    nr_vars exponents per term
+ *    dcomp   one entry per term, the 1-based generator of F_{i-1} it sits
+ *            in
+ *    dcf     one int32_t coefficient per term
+ *
+ *  max_level truncates at that level, so max_level = 2 is the single
+ *  syzygy matrix and 0 runs to completion.  There is no level that is
+ *  always enough: the complex reported here is the nonminimal one and can
+ *  run past nr_vars.
+ *  verify != 0 additionally runs the exact d o d = 0 check of
+ *  res_diff_verify over the whole complex, refusing to report a result
+ *  that is not a complex.
+ *
+ *  The differential is the *nonminimal* one: its ranks are the frame
+ *  ranks of export_module_frame, not the minimal Betti numbers.
+ *
+ *  All six arrays are allocated with mallocp and released by
+ *  free_module_resolution_result_data.  The return value is the total
+ *  number of terms, or 0 on failure. If mallocp fails, nlevels is zero
+ *  and the caller must release any non-NULL output arrays with its
+ *  deallocator.
+ *  A resolution with no terms at all cannot occur, since every column of
+ *  d_1 is nonzero.
+ * --------------------------------------------------------------------- */
+
+typedef enum {
+    RES_SYZ_OF_GB    = 0,
+} res_syz_t;
+
+int64_t export_module_resolution(
+        void *(*mallocp) (size_t),
+        /* return values */
+        int32_t *nlevels,
+        int32_t **ranks,
+        int32_t **degs,
+        int32_t **dlen,
+        int32_t **dexp,
+        int32_t **dcomp,
+        void **dcf,
+        /* input values */
+        const int32_t *lens,
+        const int32_t *exps,
+        const int32_t *comps,
+        const void *cfs,
+        const int32_t *row_degs, /* may be NULL */
+        const uint32_t field_char,
+        const int32_t mon_order,
+        const res_strat_t *strat,     /* NULL means the default  */
+        const res_grading_t *grading, /* NULL means the standard */
+        const res_stop_t *stop,       /* NULL means no limits    */
+        const res_quot_t *quot,       /* NULL means S, not S/J   */
+        const int32_t nr_vars,
+        const int32_t nr_rows,
+        const int32_t nr_gens,
+        const int32_t max_level,
+        const int32_t syz_of,
+        const int32_t verify,
+        const int32_t ht_size,
+        const int32_t nr_threads,
+        const int32_t max_nr_pairs,
+        const int32_t la_option,
+        const int32_t info_level
+        );
+
+void free_module_resolution_result_data(
+        void (*freep) (void *),
+        int32_t **ranks,
+        int32_t **degs,
+        int32_t **dlen,
+        int32_t **dexp,
+        int32_t **dcomp,
+        void **dcf
+        );
+
 #define RES_MTAB_MAXLEN 64  /* slots the inline degshift holds */
 
 #ifdef __cplusplus

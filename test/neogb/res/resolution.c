@@ -523,6 +523,303 @@ static void res_test_frame_rejects_exponent_overflow(
             "exponent overflow publishes no partial frame");
 }
 
+/* The Koszul complex on (x,y,z), the one resolution that is forced all
+ * the way down to the sign of every entry. */
+static void res_test_resolution_koszul(
+        void
+        )
+{
+    const int32_t lens[3]  = {1, 1, 1};
+    const int32_t exps[9]  = {1,0,0,  0,1,0,  0,0,1};
+    const int32_t cfs[3]   = {1, 1, 1};
+    const int32_t comps[3] = {1, 1, 1};
+    const int32_t ranks[]  = {1, 3, 3, 1, -1};
+    const int32_t degs[]   = {0,  1,1,1,  2,2,2,  3};
+
+    /* d_1 = (x, y, z), the Gröbner basis in the frame's storage order,
+     * which sorts a block by descending monomial */
+    const int32_t rlen[7]  = {1, 1, 1,  2, 2, 2,  3};
+    const int32_t rexp[]   = {
+        1,0,0,   0,1,0,   0,0,1,
+        1,0,0, 0,1,0,   1,0,0, 0,0,1,   0,1,0, 0,0,1,
+        1,0,0, 0,1,0, 0,0,1
+    };
+    const int32_t rcomp[]  = {1, 1, 1,  2,1,  3,1,  3,2,  3,2,1};
+    const int32_t p        = RES_FC;
+    const int32_t rcf[]    = {
+        1, 1, 1,
+        1, p-1,   1, p-1,   1, p-1,
+        1, p-1, 1
+    };
+
+    res_check_resolution("the Koszul resolution of (x,y,z) is 1,3,3,1",
+            lens, exps, comps, cfs, NULL, 3, 1, 3, 0, RES_SYZ_OF_GB,
+            ranks, degs);
+
+    res_res_t r;
+    res_run_resolution(&r, lens, exps, comps, cfs, NULL,
+            3, 1, 3, 0, RES_SYZ_OF_GB, RES_STRATEGY(RES_MORD_POT));
+    if (r.nterms == 12 && r.nlv == 4) {
+        res_check_differential("the Koszul differential matches its "
+                "reference entry for entry", &r, 3, rlen, rexp, rcomp, rcf);
+    } else {
+        RES_CHECK(0, "the Koszul differential has twelve terms");
+    }
+    res_free_resolution(&r);
+}
+
+/* Hilbert--Burch: the frame is already the minimal resolution, and the
+ * second differential is the classical 3 x 2 matrix. */
+static void res_test_resolution_twisted_cubic(
+        void
+        )
+{
+    const int32_t lens[3]  = {2, 2, 2};
+    const int32_t exps[24] = {
+        1,0,1,0,  0,2,0,0,   /* xz - y^2 */
+        1,0,0,1,  0,1,1,0,   /* xw - yz  */
+        0,1,0,1,  0,0,2,0    /* yw - z^2 */
+    };
+    const int32_t cfs[6]   = {1, -1, 1, -1, 1, -1};
+    const int32_t comps[6] = {1, 1, 1, 1, 1, 1};
+    const int32_t ranks[]  = {1, 3, 2, -1};
+    const int32_t degs[]   = {0,  2,2,2,  3,3};
+
+    res_check_resolution("the twisted cubic resolves as 1,3,2",
+            lens, exps, comps, cfs, NULL, 4, 1, 3, 0, RES_SYZ_OF_GB,
+            ranks, degs);
+
+    /* d_1 is y^2-xz, yz-xw, z^2-yw and d_2 the Hilbert--Burch columns
+     * y e_2 - z e_1 - x e_3 and y e_3 - z e_2 + w e_1 */
+    const int32_t p        = RES_FC;
+    const int32_t rlen[5]  = {2, 2, 2,  3, 3};
+    const int32_t rexp[]   = {
+        0,2,0,0, 1,0,1,0,
+        0,1,1,0, 1,0,0,1,
+        0,0,2,0, 0,1,0,1,
+        0,1,0,0, 0,0,1,0, 1,0,0,0,
+        0,1,0,0, 0,0,1,0, 0,0,0,1
+    };
+    const int32_t rcomp[]  = {1,1, 1,1, 1,1,  2,1,3,  3,2,1};
+    const int32_t rcf[]    = {
+        1,p-1, 1,p-1, 1,p-1,
+        1,p-1,p-1,
+        1,p-1,1
+    };
+
+    res_res_t r;
+    res_run_resolution(&r, lens, exps, comps, cfs, NULL,
+            4, 1, 3, 0, RES_SYZ_OF_GB, RES_STRATEGY(RES_MORD_POT));
+    if (r.nterms == 12 && r.nlv == 3) {
+        res_check_differential("the twisted cubic differential is its "
+                "Hilbert-Burch matrix", &r, 4, rlen, rexp, rcomp, rcf);
+    } else {
+        RES_CHECK(0, "the twisted cubic differential has twelve terms");
+    }
+    res_free_resolution(&r);
+}
+
+/* The case where the resolution is genuinely nonminimal: the frame 1,6,8,3
+ * of a complete intersection of three quadrics whose minimal resolution is
+ * 1,3,3,1.  This is also the example that forces the schedule -- level 2
+ * in degree 3 reduces against a level 1 generator of degree 3, with
+ * multiplier 1, so a slanted degree driver would need it before it had
+ * been computed. */
+static void res_test_resolution_nonminimal(
+        void
+        )
+{
+    const int32_t lens[3]  = {2, 2, 2};
+    const int32_t exps[18] = {
+        2,0,0,  0,1,1,   /* x^2 + yz */
+        0,2,0,  1,0,1,   /* y^2 + xz */
+        0,0,2,  1,1,0    /* z^2 + xy */
+    };
+    const int32_t cfs[6]   = {1, 1, 1, 1, 1, 1};
+    const int32_t comps[6] = {1, 1, 1, 1, 1, 1};
+    const int32_t ranks[]  = {1, 6, 8, 3, -1};
+    const int32_t degs[]   = {
+        0,
+        2,2,2,3,3,4,
+        3,3,4,4,4,4,5,5,
+        5,5,6
+    };
+
+    res_check_resolution("a complete intersection of three quadrics has "
+            "the nonminimal resolution 1,6,8,3",
+            lens, exps, comps, cfs, NULL, 3, 1, 3, 0, RES_SYZ_OF_GB,
+            ranks, degs);
+}
+
+/* A rank two module rather than an ideal. */
+static void res_test_resolution_module(
+        void
+        )
+{
+    const int32_t lens[3]  = {2, 2, 2};
+    const int32_t exps[24] = {
+        1,0,0,0,  0,1,0,0,   /* (x,y) */
+        0,1,0,0,  0,0,1,0,   /* (y,z) */
+        0,0,1,0,  0,0,0,1    /* (z,w) */
+    };
+    const int32_t cfs[6]   = {1, 1, 1, 1, 1, 1};
+    const int32_t comps[6] = {1, 2, 1, 2, 1, 2};
+    const int32_t rd[2]    = {0, 0};
+    const int32_t ranks[]  = {2, 6, 5, 1, -1};
+    const int32_t degs[]   = {0,0,  1,1,1,2,2,2,  2,2,2,3,3,  3};
+
+    res_check_resolution("the catalecticant cokernel resolves as 2,6,5,1",
+            lens, exps, comps, cfs, rd, 4, 2, 3, 0, RES_SYZ_OF_GB,
+            ranks, degs);
+}
+
+/* Degree shifts of the ambient free module have to reach the coefficients
+ * too, not just the frame: this module is homogeneous only because the
+ * second row sits in degree one. */
+static void res_test_resolution_row_degrees(
+        void
+        )
+{
+    const int32_t lens[2]  = {2, 2};
+    const int32_t exps[16] = {
+        2,0,0,0,  0,0,1,0,   /* (x^2, z) */
+        0,2,0,0,  0,0,0,1    /* (y^2, w) */
+    };
+    const int32_t cfs[4]   = {1, 1, 1, 1};
+    const int32_t comps[4] = {1, 2, 1, 2};
+    const int32_t rd[2]    = {0, 1};
+    const int32_t ranks[]  = {2, 3, 1, -1};
+    const int32_t degs[]   = {0,1,  2,2,4,  4};
+
+    res_check_resolution("row degrees shift the resolution of "
+            "coker {{x2,y2},{z,w}}",
+            lens, exps, comps, cfs, rd, 4, 2, 2, 0, RES_SYZ_OF_GB,
+            ranks, degs);
+}
+
+/* Truncation must give exactly the head of the full resolution. */
+static void res_test_resolution_truncation(
+        void
+        )
+{
+    const int32_t lens[3]  = {1, 1, 1};
+    const int32_t exps[9]  = {1,0,0,  0,1,0,  0,0,1};
+    const int32_t cfs[3]   = {1, 1, 1};
+    const int32_t comps[3] = {1, 1, 1};
+    const int32_t ranks1[] = {1, 3, -1};
+    const int32_t degs1[]  = {0,  1,1,1};
+    const int32_t ranks2[] = {1, 3, 3, -1};
+    const int32_t degs2[]  = {0,  1,1,1,  2,2,2};
+
+    res_check_resolution("truncating the Koszul resolution at level 1 "
+            "leaves the Gröbner basis",
+            lens, exps, comps, cfs, NULL, 3, 1, 3, 1, RES_SYZ_OF_GB,
+            ranks1, degs1);
+    res_check_resolution("truncating at level 2 leaves the single syzygy "
+            "matrix",
+            lens, exps, comps, cfs, NULL, 3, 1, 3, 2, RES_SYZ_OF_GB,
+            ranks2, degs2);
+}
+
+/* Compare the ranks from the differentials with the frame at each level. */
+static void res_test_resolution_matches_frame(
+        void
+        )
+{
+    const int32_t lens[3]  = {2, 2, 2};
+    const int32_t exps[18] = {
+        2,0,0,  0,1,1,
+        0,2,0,  1,0,1,
+        0,0,2,  1,1,0
+    };
+    const int32_t cfs[6] = {1, 1, 1, 1, 1, 1};
+    const int32_t comps[6]   = {1, 1, 1, 1, 1, 1};
+
+    int32_t nlv = 0, maxdeg = 0, *betti = NULL;
+    export_module_frame(malloc, &nlv, &maxdeg, &betti,
+            lens, exps, comps, cfs, NULL, RES_FC, 0, RES_STRATEGY(RES_MORD_POT), NULL,
+            3, 1, 3, 0, 12, 1, 0, 2, 0);
+
+    res_res_t r;
+    res_run_resolution(&r, lens, exps, comps, cfs, NULL,
+            3, 1, 3, 0, RES_SYZ_OF_GB, RES_STRATEGY(RES_MORD_POT));
+
+    int ok = betti != NULL && r.nterms > 0 && r.nlv == nlv;
+    int32_t i, d, off = 0;
+    for (i = 0; i < nlv && ok; ++i) {
+        int32_t sum = 0;
+        for (d = 0; d <= maxdeg; ++d) {
+            sum += betti[i*(maxdeg+1) + d];
+            /* and degree by degree, not just in total */
+            int32_t seen = 0, k;
+            for (k = 0; k < r.ranks[i]; ++k) {
+                if (r.degs[off+k] == d) {
+                    seen++;
+                }
+            }
+            if (seen != betti[i*(maxdeg+1) + d]) {
+                ok = 0;
+            }
+        }
+        if (sum != r.ranks[i]) {
+            ok = 0;
+        }
+        off += r.ranks[i];
+    }
+    RES_CHECK(ok, "the resolution has exactly the frame's ranks, degree by "
+            "degree");
+
+    free_module_frame_result_data(free, &betti);
+    res_free_resolution(&r);
+}
+
+/* Bad input must be refused rather than trusted. */
+static void res_test_resolution_rejects_bad_input(
+        void
+        )
+{
+    const int32_t lens[3]  = {1, 1, 1};
+    const int32_t exps[9]  = {1,0,0,  0,1,0,  0,0,1};
+    const int32_t cfs[3]   = {1, 1, 1};
+    const int32_t comps[3] = {1, 1, 1};
+
+    /* x + 1 is not homogeneous */
+    const int32_t ilens[1]  = {2};
+    const int32_t iexps[6]  = {1,0,0,  0,0,0};
+    const int32_t icfs[2]   = {1, 1};
+    const int32_t icomps[2] = {1, 1};
+
+    const int32_t xlens[1]  = {1};
+    const int32_t xexps[2]  = {EXP_MAX, 1};
+    const int32_t xcfs[1]   = {1};
+    const int32_t xcomps[1] = {1};
+    const int32_t xrows[2]  = {INT32_MIN, INT32_MAX};
+
+    res_res_t r;
+
+    RES_CHECK(res_run_resolution(&r, lens, exps, comps, cfs, NULL,
+                3, 1, 3, 0, RES_SYZ_OF_GB, RES_STRATEGY(RES_MORD_SCHREYER)) == 0,
+            "the Schreyer order is refused as a base by the resolution");
+    RES_CHECK(r.ranks == NULL && r.dlen == NULL && r.dcf == NULL,
+            "a rejected resolution allocates nothing");
+    res_free_resolution(&r);
+
+    RES_CHECK(res_run_resolution(&r, ilens, iexps, icomps, icfs, NULL,
+                3, 1, 1, 0, RES_SYZ_OF_GB, RES_STRATEGY(RES_MORD_POT)) == 0,
+            "an inhomogeneous ideal has no graded resolution");
+    res_free_resolution(&r);
+
+    RES_CHECK(res_run_resolution(&r, xlens, xexps, xcomps, xcfs, NULL,
+                2, 1, 1, 0, RES_SYZ_OF_GB, RES_STRATEGY(RES_MORD_POT)) == 0,
+            "a monomial degree outside the hash table range is refused");
+    res_free_resolution(&r);
+
+    RES_CHECK(res_run_resolution(&r, xlens, xcomps, xcomps, xcfs, xrows,
+                1, 2, 1, 0, RES_SYZ_OF_GB, RES_STRATEGY(RES_MORD_POT)) == 0,
+            "row shifts outside the hash table range are refused");
+    res_free_resolution(&r);
+}
+
 int main(void)
 {
     res_test_classical_resolutions();
@@ -536,5 +833,13 @@ int main(void)
     res_test_frame_truncation();
     res_test_frame_rejects_bad_input();
     res_test_frame_rejects_exponent_overflow();
+    res_test_resolution_koszul();
+    res_test_resolution_twisted_cubic();
+    res_test_resolution_nonminimal();
+    res_test_resolution_module();
+    res_test_resolution_row_degrees();
+    res_test_resolution_truncation();
+    res_test_resolution_matches_frame();
+    res_test_resolution_rejects_bad_input();
     return res_test_failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }

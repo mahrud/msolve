@@ -1466,3 +1466,268 @@ cleanup:
 
     return nelts;
 }
+
+/* --------------------------------------------------------------------- *
+ *  Nonminimal free resolutions and syzygies
+ * --------------------------------------------------------------------- */
+
+void free_module_resolution_result_data(
+        void (*freep) (void *),
+        int32_t **ranks,
+        int32_t **degs,
+        int32_t **dlen,
+        int32_t **dexp,
+        int32_t **dcomp,
+        void **dcf
+        )
+{
+    if (*ranks != NULL) {
+        (*freep)(*ranks);
+        *ranks = NULL;
+    }
+    if (*degs != NULL) {
+        (*freep)(*degs);
+        *degs = NULL;
+    }
+    if (*dlen != NULL) {
+        (*freep)(*dlen);
+        *dlen = NULL;
+    }
+    if (*dexp != NULL) {
+        (*freep)(*dexp);
+        *dexp = NULL;
+    }
+    if (*dcomp != NULL) {
+        (*freep)(*dcomp);
+        *dcomp = NULL;
+    }
+    if (*dcf != NULL) {
+        (*freep)(*dcf);
+        *dcf = NULL;
+    }
+}
+
+/* Write the columns of one differential level into preallocated arrays. */
+static int64_t export_differential_columns(
+        const res_diff_t * const rd,
+        const len_t level,
+        int32_t *dlen,
+        int32_t *dexp,
+        int32_t *dcomp,
+        int32_t *dcf
+        )
+{
+    const res_frame_t * const f = rd->f;
+    const len_t nv = f->ht->nv;
+    int64_t nterms = 0;
+
+    for (len_t k = 0; k < f->lv[level].ld; ++k) {
+        const res_dpoly_t * const p = rd->d[level] + k;
+        dlen[k] = (int32_t)p->len;
+        for (len_t t = 0; t < p->len; ++t) {
+            const exp_t * const ev = f->ht->ev[p->mon[t]];
+            for (len_t j = 1; j <= nv; ++j) {
+                *dexp++ = (int32_t)ev[j];
+            }
+            dcomp[nterms] = p->pos[t] + 1;
+            dcf[nterms] = (int32_t)p->cf[t];
+            nterms++;
+        }
+    }
+    return nterms;
+}
+
+/* The resolution has been computed and checked; the sizes are exact. */
+static int64_t export_resolution_data(
+        void *(*mallocp) (size_t),
+        int32_t *nlevels,
+        int32_t **ranks,
+        int32_t **degs,
+        int32_t **dlen,
+        int32_t **dexp,
+        int32_t **dcomp,
+        void **dcf,
+        const res_diff_t * const rd,
+        const len_t nv
+        )
+{
+    len_t i, k;
+
+    const res_frame_t * const f = rd->f;
+    const len_t nlv = f->nlv;
+
+    int64_t ngens = 0, ncols = 0, nterms = 0;
+    for (i = 0; i < nlv; ++i) {
+        ngens += (int64_t)f->lv[i].ld;
+        if (i == 0) {
+            continue;
+        }
+        ncols += (int64_t)f->lv[i].ld;
+        for (k = 0; k < f->lv[i].ld; ++k) {
+            nterms += (int64_t)rd->d[i][k].len;
+        }
+    }
+
+    if (nterms > (int64_t)INT32_MAX / (nv > 0 ? (int64_t)nv : 1)) {
+        fprintf(ERRSTREAM,
+                "The resolution is too large to store in flat arrays.\n");
+        return 0;
+    }
+
+    const size_t nt = (size_t)(nterms > 0 ? nterms : 1);
+    const size_t sizes[6] = {
+        (size_t)nlv * sizeof(int32_t),
+        (size_t)ngens * sizeof(int32_t),
+        (size_t)(ncols > 0 ? ncols : 1) * sizeof(int32_t),
+        nt * (size_t)nv * sizeof(int32_t),
+        nt * sizeof(int32_t),
+        nt * sizeof(int32_t)
+    };
+    void *arrays[6] = {NULL};
+    const int alloc_failed = module_alloc_arrays(mallocp, 6, sizes, arrays);
+    int32_t *rk = *ranks = arrays[0];
+    int32_t *dg = *degs  = arrays[1];
+    int32_t *dl = *dlen  = arrays[2];
+    int32_t *de = *dexp  = arrays[3];
+    int32_t *dc = *dcomp = arrays[4];
+    int32_t *cf = *dcf   = arrays[5];
+    if (alloc_failed) {
+        return 0;
+    }
+
+    int64_t cg = 0, cl = 0, ct = 0;
+
+    for (i = 0; i < nlv; ++i) {
+        rk[i] = (int32_t)f->lv[i].ld;
+        for (k = 0; k < f->lv[i].ld; ++k) {
+            dg[cg++] = (int32_t)f->lv[i].elts[k].hdeg;
+        }
+    }
+    for (i = 1; i < nlv; ++i) {
+        ct += export_differential_columns(rd, i, dl + cl,
+                de + ct * nv, dc + ct, cf + ct);
+        cl += f->lv[i].ld;
+    }
+
+    *nlevels = (int32_t)nlv;
+
+    return nterms;
+}
+
+int64_t export_module_resolution(
+        void *(*mallocp) (size_t),
+        int32_t *nlevels,
+        int32_t **ranks,
+        int32_t **degs,
+        int32_t **dlen,
+        int32_t **dexp,
+        int32_t **dcomp,
+        void **dcf,
+        const int32_t *lens,
+        const int32_t *exps,
+        const int32_t *comps,
+        const void *cfs,
+        const int32_t *row_degs,
+        const uint32_t field_char,
+        const int32_t mon_order,
+        const res_strat_t * const strat,
+        const res_grading_t * const grading,
+        const res_stop_t * const stop,
+        const res_quot_t * const quot,
+        const int32_t nr_vars,
+        const int32_t nr_rows,
+        const int32_t nr_gens,
+        const int32_t max_level,
+        const int32_t syz_of,
+        const int32_t verify,
+        const int32_t ht_size,
+        const int32_t nr_threads,
+        const int32_t max_nr_pairs,
+        const int32_t la_option,
+        const int32_t info_level
+        )
+{
+    int64_t nterms = 0;
+    module_input_t mi;
+    res_frame_t *f = NULL;
+    res_diff_t *rd = NULL;
+
+    memset(&mi, 0, sizeof(module_input_t));
+
+    *nlevels = 0;
+    *ranks   = NULL;
+    *degs    = NULL;
+    *dlen    = NULL;
+    *dexp    = NULL;
+    *dcomp   = NULL;
+    *dcf     = NULL;
+
+    if (max_level < 0) {
+        fprintf(ERRSTREAM, "A negative truncation level makes no sense.\n");
+        return 0;
+    }
+
+    if (syz_of != RES_SYZ_OF_GB) {
+        fprintf(ERRSTREAM, "Unknown syzygy flavour %d.\n", syz_of);
+        return 0;
+    }
+    if (quot != NULL) {
+        fprintf(ERRSTREAM, "The Schreyer resolution requires a polynomial "
+                "ring. Use export_module_input_resolution for a bounded "
+                "resolution over a quotient ring.\n");
+        return 0;
+    }
+
+    /* As for the frame: the lead terms have to be the minimal generators
+     * of the module of lead terms, which is what reducing gives. */
+    if (module_gb_from_input(&mi, lens, exps, comps, cfs, row_degs,
+                field_char, mon_order, NULL, strat, 1 /* a resolution follows */,
+                grading, stop, NULL, NULL, 0, nr_vars, nr_rows,
+                nr_gens, ht_size, nr_threads, max_nr_pairs, la_option,
+                1 /* reduce */, info_level)) {
+        return 0;
+    }
+
+    ht_t *bht = mi.gb->ht;
+
+    if (!module_input_is_graded(&mi)) {
+        module_input_clear(&mi);
+        return 0;
+    }
+
+    f = res_frame_new(mi.grp, mi.st, max_level);
+    if (f == NULL) {
+        fprintf(ERRSTREAM, "Could not set up the Schreyer frame.\n");
+        goto cleanup;
+    }
+
+    if (res_frame_init(f, mi.gb, bht, mi.rowmd)) {
+        goto cleanup;
+    }
+    if (res_frame_complete(f) < 0 || res_frame_verify(f)) {
+        goto cleanup;
+    }
+
+    rd = res_diff_new(f, mi.st->fc);
+    if (rd == NULL) {
+        fprintf(ERRSTREAM, "Could not set up the differential.\n");
+        goto cleanup;
+    }
+    if (res_diff_init(rd, mi.gb, bht, mi.st) || res_diff_compute(rd)) {
+        goto cleanup;
+    }
+    if (res_diff_verify(rd, verify != 0)) {
+        fprintf(ERRSTREAM, "The computed differential is not a complex.\n");
+        goto cleanup;
+    }
+
+    nterms = export_resolution_data(mallocp, nlevels, ranks, degs,
+            dlen, dexp, dcomp, dcf, rd, (len_t)nr_vars);
+
+cleanup:
+    res_diff_free(&rd);
+    res_frame_free(&f);
+    module_input_clear(&mi);
+
+    return nterms;
+}
