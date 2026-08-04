@@ -406,6 +406,144 @@ int64_t res_frame_betti(
         const deg_t maxdeg
         );
 
+/* --------------------------------------------------------------------- *
+ *  The nonminimal differential
+ *
+ *  The frame gives the lead term of every entry of the resolution; this
+ *  layer fills in the rest.  Write D_i(k) for the image in F_{i-1} of the
+ *  k-th basis element of F_i.  Level 1 is the module Gröbner basis, and
+ *  for i >= 2 the defining property D_{i-1}(D_i(k)) = 0 reads
+ *
+ *      m_k * D_{i-1}(up(k))  =  sum_j c_j u_j D_{i-1}(q_j),
+ *
+ *  so D_i(k) = m_k e_{up(k)} - sum_j c_j u_j e_{q_j}.  The left hand side
+ *  is a multiple of a generator, hence lies in the module the D_{i-1}(q)
+ *  generate, and Schreyer's theorem says those are a Gröbner basis of it;
+ *  the reduction therefore always reaches zero, and the coefficients it
+ *  used *are* the differential.  Not one S-pair is formed: the frame is
+ *  the entire schedule.
+ *
+ *  The one rule that makes the lead term come out right is to reduce the
+ *  leading monomial of the left hand side by the *smallest indexed*
+ *  admissible reducer.  The frame guarantees one with index < up(k)
+ *  exists -- that is exactly what minimality of m_k in the colon ideal
+ *  says -- and every tail term is then automatically below m_k e_{up(k)}
+ *  in the Schreyer order.
+ *
+ *  Finish one level at a time, in ascending degree within each level.
+ *  Level i in degree d reduces against level i-1 in degrees
+ *  *up to and including* d: a reducer used with multiplier 1 has the same
+ *  degree as the row it reduces.  That is why the slanted degree d - i is
+ *  not by itself a valid schedule -- it would put level i-1 in degree d,
+ *  whose slanted degree is one larger, after the row that needs it.
+ * --------------------------------------------------------------------- */
+
+/* Accumulator bound.  Every summand mult*val is below fc^2 <= 2^62, and a
+ * value is reduced as soon as it reaches 2^62, so the addition itself
+ * always happens below 2^63 and cannot wrap.
+ *
+ * Used by both res_diff.c (delayed reduction of a differential row) and
+ * res_betti.c (delayed reduction of a rank-extraction row).  gb.c's unity
+ * build includes res_diff.c before res_betti.c, so this has to live here
+ * rather than in either .c file. */
+#define RES_ACC_LIMIT (((uint64_t)1) << 62)
+
+/* One column of a differential: an element of the free module one level
+ * down, as a sorted list of terms cf * mon * e_pos with mon a ring
+ * monomial in the frame's hash table and pos an index into that level. */
+typedef struct res_dpoly_t res_dpoly_t;
+struct res_dpoly_t
+{
+    len_t     len;
+    hm_t     *mon;
+    int32_t  *pos;
+    uint32_t *cf;
+};
+
+typedef struct res_diff_t res_diff_t;
+struct res_diff_t
+{
+    res_frame_t  *f;    /* not owned                                    */
+    uint32_t      fc;   /* field characteristic                         */
+    res_dpoly_t **d;    /* d[i][k] = D_i(k) for 1 <= i < f->nlv         */
+    len_t         nlv;
+    len_t         thru;  /* levels 1 to thru are filled in; 0 before
+                          * res_diff_init has run                       */
+    len_t         nthrds; /* set from md->nthrds in res_diff_init, clamped
+                           * to at least 1; rows within one res_diff_block
+                           * are independent once the pivot set is fixed,
+                           * which is the only parallelism available -- the
+                           * degree-then-level schedule that calls it is
+                           * genuinely sequential                        */
+    int           bad;
+};
+
+/* The differential of a completed frame, in the order the frame's own
+ * strategy induces.  Both bases are supported: under position over term
+ * components are compared first, so the ring comparison happens inside a
+ * single component where the degree shifts cancel and the frame's plain
+ * ring table is enough; under term over position degrees come first and
+ * the shift is added back from level 0, where res_frame_init stored it as
+ * the heft degree of each generator of R^ncomp. */
+res_diff_t *res_diff_new(
+        res_frame_t *f,
+        const uint32_t fc
+        );
+
+void res_diff_free(
+        res_diff_t **dp
+        );
+
+/* Level 1: the Gröbner basis itself, re-expressed over the frame's ring
+ * hash table and made monic.  gb and bht are the same ones res_frame_init
+ * was given. */
+int res_diff_init(
+        res_diff_t *rd,
+        const bs_t * const gb,
+        const ht_t * const bht,
+        const md_t * const md
+        );
+
+/* Levels 2 upwards.  Returns 0 on success. */
+int res_diff_compute(
+        res_diff_t *rd
+        );
+
+/* Levels rd->thru+1 up to and including maxlev, leaving the rest empty.
+ * Returns 0 on success, and 0 immediately if there is nothing to do.
+ * On failure the previous differential prefix remains usable.
+ *
+ * A prefix is the only truncation that makes sense: the block at level i
+ * in degree d reduces against level i-1 in degrees up to and including d,
+ * so D_i cannot be had without all of D_2 ... D_{i-1}.  Within that
+ * constraint the work is exactly the same as computing the levels in one
+ * go. Each block sees the same already reduced data one level below it.
+ * So res_diff_compute is res_diff_compute_thru(rd, rd->nlv - 1), and
+ * calling it in several steps costs no more than calling it once. */
+int res_diff_compute_thru(
+        res_diff_t *rd,
+        const len_t maxlev
+        );
+
+/* Checks the differential against the frame: every column leads with the
+ * frame's monomial, with coefficient one, over the frame's parent.  That
+ * is O(number of columns) and is what the rest of the engine reads the
+ * differential through.
+ *
+ * With deep != 0 it also expands D_{i-1}(D_i(k)) term by term and
+ * requires every coefficient to vanish.  That is the real check -- it
+ * needs nothing but the answer itself, and everything the frame and
+ * Schreyer's theorem and the reducer selection contribute shows up in it
+ * -- but it is a polynomial multiplication per column and costs several
+ * times the resolution it checks, so it is off by default.
+ *
+ * Returns the number of violations, so 0 means the differential is a
+ * complex. */
+int res_diff_verify(
+        const res_diff_t * const rd,
+        const int deep
+        );
+
 #ifdef __cplusplus
 }
 #endif
