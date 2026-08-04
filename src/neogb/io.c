@@ -366,6 +366,157 @@ static len_t import_coefficients_gf2x(
     return ctr;
 }
 
+static inline int32_t reduce_signed_coefficient(
+        const int32_t c,
+        const int32_t prime
+        )
+{
+    const int32_t residue = c % prime;
+    return residue < 0 ? residue + prime : residue;
+}
+
+/* Imports the coefficients of generators [start, stop) and links them to the
+ * monomials already stored in bs, sorting the terms of each generator into the
+ * monomial order.  Factored out of import_input_data so that the module input
+ * path in res_module.c can reuse it: only the monomials differ there, since
+ * they carry a component, while coefficients are handled identically.
+ * Returns the number of valid generators imported. */
+static len_t import_input_coefficients(
+        bs_t *bs,
+        md_t *st,
+        const int32_t start,
+        const int32_t stop,
+        const int32_t *lens,
+        const void *vcfs,
+        const int *invalid_gens,
+        const int32_t init_off
+        )
+{
+    int32_t i, j;
+    len_t ctr = 0;
+    int32_t off = init_off;
+
+    cf8_t *cf8      =   NULL;
+    cf16_t *cf16    =   NULL;
+    cf32_t *cf32    =   NULL;
+    cf64_t *cf64    =   NULL;
+    mpz_t *cfq      =   NULL;
+    const int32_t *cfs_ff = vcfs;
+    const int64_t *cfs_64 = vcfs;
+    const mpz_t * const *cfs_qq = vcfs;
+
+    ht_t *ht        = bs->ht;
+    const int32_t fc = (int32_t)st->fc;
+    const int64_t fc64 = (int64_t)st->fc;
+
+    switch (st->ff_bits) {
+        case 8:
+            if (fc == 2 || is_gf2_ext(fc)) {
+                ctr = import_coefficients_gf2x(bs, start, stop, lens,
+                        cfs_ff, invalid_gens, fc, init_off);
+                break;
+            }
+            for (i = start; i < stop; ++i) {
+                if (invalid_gens == NULL || invalid_gens[i] == 0) {
+                    cf8 = (cf8_t *)malloc((unsigned long)(lens[i]) * sizeof(cf8_t));
+                    bs->cf_8[ctr] = cf8;
+
+                    for (j = off; j < off+lens[i]; ++j) {
+                        cf8[j-off] = (cf8_t)reduce_signed_coefficient(cfs_ff[j], fc);
+                    }
+                    sort_terms_ff_8(&(bs->cf_8[ctr]), &(bs->hm[ctr]), ht);
+                    ctr++;
+                }
+                off +=  lens[i];
+            }
+            break;
+        case 16:
+            for (i = start; i < stop; ++i) {
+                if (invalid_gens == NULL || invalid_gens[i] == 0) {
+                    cf16    = (cf16_t *)malloc((unsigned long)(lens[i]) * sizeof(cf16_t));
+                    bs->cf_16[ctr] = cf16;
+
+                    for (j = off; j < off+lens[i]; ++j) {
+                        cf16[j-off] = (cf16_t)reduce_signed_coefficient(cfs_ff[j], fc);
+                    }
+                    sort_terms_ff_16(&(bs->cf_16[ctr]), &(bs->hm[ctr]), ht);
+                    ctr++;
+                }
+                off +=  lens[i];
+            }
+            break;
+        case 32:
+            for (i = start; i < stop; ++i) {
+                if (invalid_gens == NULL || invalid_gens[i] == 0) {
+                    cf32    = (cf32_t *)malloc((unsigned long)(lens[i]) * sizeof(cf32_t));
+                    bs->cf_32[ctr] = cf32;
+
+                    for (j = off; j < off+lens[i]; ++j) {
+                        cf32[j-off] = (cf32_t)reduce_signed_coefficient(cfs_ff[j], fc);
+                    }
+                    sort_terms_ff_32(&(bs->cf_32[ctr]), &(bs->hm[ctr]), ht);
+                    ctr++;
+                }
+                off +=  lens[i];
+            }
+            break;
+        case 64:
+            for (i = start; i < stop; ++i) {
+                if (invalid_gens == NULL || invalid_gens[i] == 0) {
+                    cf64    = (cf64_t *)malloc((unsigned long)(lens[i]) * sizeof(cf64_t));
+                    bs->cf_64[ctr] = cf64;
+
+                    for (j = off; j < off+lens[i]; ++j) {
+                        /* make coefficient positive */
+                        int64_t c   =   cfs_64[j] % fc64;
+                        c           +=  (c >> 63) & fc64;
+                        cf64[j-off] =   (cf64_t)c;
+                    }
+                    sort_terms_ff_64(&(bs->cf_64[ctr]), &(bs->hm[ctr]), ht);
+                    ctr++;
+                }
+                off +=  lens[i];
+            }
+            break;
+        case 0:
+            mpz_t prod_den, mul;
+            mpz_inits(prod_den, mul, NULL);
+            for (i = start; i < stop; ++i) {
+                if (invalid_gens == NULL || invalid_gens[i] == 0) {
+                    mpz_set_si(prod_den, 1);
+
+                    /* the denominators are cleared by their lcm, their
+                     * product grows with the number of terms */
+                    for (j = off; j < off+lens[i]; ++j) {
+                        if (mpz_cmp_ui(*(cfs_qq[2*j+1]), 1) != 0) {
+                            mpz_lcm(prod_den, prod_den, *(cfs_qq[2*j+1]));
+                        }
+                    }
+                    cfq = (mpz_t *)malloc((unsigned long)(lens[i]) * sizeof(mpz_t));
+
+                    bs->cf_qq[ctr]  = cfq;
+
+                    for (j = 0; j < lens[i]; ++j) {
+                        mpz_init(cfq[j]);
+                    }
+                    for (j = off; j < off+lens[i]; ++j) {
+                        mpz_divexact(mul, prod_den, *(cfs_qq[2*j+1]));
+                        mpz_mul(cfq[j-off], mul, *(cfs_qq[2*j]));
+                    }
+                    sort_terms_qq(&(bs->cf_qq[ctr]), &(bs->hm[ctr]), ht);
+                    ctr++;
+                }
+                off +=  lens[i];
+            }
+            mpz_clears(prod_den, mul, NULL);
+            break;
+        default:
+            exit(1);
+    }
+
+    return ctr;
+}
+
 void import_input_data(
         bs_t *bs,
         md_t *st,
@@ -382,21 +533,10 @@ void import_input_data(
     hm_t *hm;
     len_t ctr = 0; /* ctr for valid input elements */
 
-    cf8_t *cf8      =   NULL;
-    cf16_t *cf16    =   NULL;
-    cf32_t *cf32    =   NULL;
-    cf64_t *cf64    =   NULL;
-    mpz_t *cfq      =   NULL;
-    int32_t *cfs_ff =   NULL;
-    int64_t *cfs_64 =   NULL;
-    mpz_t **cfs_qq  =   NULL;
-
     ht_t *ht = bs->ht;
 
     int32_t off       = 0; /* offset in arrays */
     int32_t init_off  = 0;
-    const len_t fc    = st->fc;
-    const int64_t fc64  = (int64_t)st->fc;
 
     len_t ngens = stop - start;
 
@@ -435,123 +575,9 @@ void import_input_data(
         off +=  lens[i];
     }
     /* import coefficients */
-    off = init_off;
-    ctr = 0;
-    switch (st->ff_bits) {
-        case 8:
-            if (fc == 2 || is_gf2_ext(fc)) {
-                ctr = import_coefficients_gf2x(bs, start, stop, lens,
-                        (int32_t *)vcfs, invalid_gens, fc, init_off);
-                break;
-            }
-            cfs_ff  =   (int32_t *)vcfs;
-            for (i = start; i < stop; ++i) {
-                if (invalid_gens == NULL || invalid_gens[i] == 0) {
-                    cf8 = (cf8_t *)malloc((unsigned long)(lens[i]) * sizeof(cf8_t));
-                    bs->cf_8[ctr] = cf8;
+    ctr = import_input_coefficients(
+            bs, st, start, stop, lens, vcfs, invalid_gens, init_off);
 
-                    for (j = off; j < off+lens[i]; ++j) {
-                        /* make coefficient positive */
-                        cfs_ff[j]   +=  (cfs_ff[j] >> 31) & fc;
-                        cf8[j-off]  =   (cf8_t)(cfs_ff[j] % fc);
-                    }
-                    sort_terms_ff_8(&(bs->cf_8[ctr]), &(bs->hm[ctr]), ht);
-                    ctr++;
-                }
-                off +=  lens[i];
-            }
-            break;
-        case 16:
-            cfs_ff  =   (int32_t *)vcfs;
-            for (i = start; i < stop; ++i) {
-                if (invalid_gens == NULL || invalid_gens[i] == 0) {
-                    cf16    = (cf16_t *)malloc((unsigned long)(lens[i]) * sizeof(cf16_t));
-                    bs->cf_16[ctr] = cf16;
-
-                    for (j = off; j < off+lens[i]; ++j) {
-                        /* make coefficient positive */
-                        cfs_ff[j]   +=  (cfs_ff[j] >> 31) & fc;
-                        cf16[j-off] =   (cf16_t)(cfs_ff[j] % fc);
-                    }
-                    sort_terms_ff_16(&(bs->cf_16[ctr]), &(bs->hm[ctr]), ht);
-                    ctr++;
-                }
-                off +=  lens[i];
-            }
-            break;
-        case 32:
-            cfs_ff  =   (int32_t *)vcfs;
-            for (i = start; i < stop; ++i) {
-                if (invalid_gens == NULL || invalid_gens[i] == 0) {
-                    cf32    = (cf32_t *)malloc((unsigned long)(lens[i]) * sizeof(cf32_t));
-                    bs->cf_32[ctr] = cf32;
-
-                    for (j = off; j < off+lens[i]; ++j) {
-                        /* make coefficient positive */
-                        cfs_ff[j]   +=  (cfs_ff[j] >> 31) & fc;
-                        cf32[j-off] =   (cf32_t)(cfs_ff[j] % fc);
-                    }
-                    sort_terms_ff_32(&(bs->cf_32[ctr]), &(bs->hm[ctr]), ht);
-                    ctr++;
-                }
-                off +=  lens[i];
-            }
-            break;
-        case 64:
-            cfs_64  =   (int64_t *)vcfs;
-            for (i = start; i < stop; ++i) {
-                if (invalid_gens == NULL || invalid_gens[i] == 0) {
-                    cf64    = (cf64_t *)malloc((unsigned long)(lens[i]) * sizeof(cf64_t));
-                    bs->cf_64[ctr] = cf64;
-
-                    for (j = off; j < off+lens[i]; ++j) {
-                        /* make coefficient positive */
-                        int64_t c   =   cfs_64[j] % fc64;
-                        c           +=  (c >> 63) & fc64;
-                        cf64[j-off] =   (cf64_t)c;
-                    }
-                    sort_terms_ff_64(&(bs->cf_64[ctr]), &(bs->hm[ctr]), ht);
-                    ctr++;
-                }
-                off +=  lens[i];
-            }
-            break;
-        case 0:
-            cfs_qq  =   (mpz_t **)vcfs;
-            mpz_t prod_den, mul;
-            mpz_inits(prod_den, mul, NULL);
-            for (i = start; i < stop; ++i) {
-                if (invalid_gens == NULL || invalid_gens[i] == 0) {
-                    mpz_set_si(prod_den, 1);
-
-                    /* the denominators are cleared by their lcm, their
-                     * product grows with the number of terms */
-                    for (j = off; j < off+lens[i]; ++j) {
-                        if (mpz_cmp_ui(*(cfs_qq[2*j+1]), 1) != 0) {
-                            mpz_lcm(prod_den, prod_den, *(cfs_qq[2*j+1]));
-                        }
-                    }
-                    cfq = (mpz_t *)malloc((unsigned long)(lens[i]) * sizeof(mpz_t));
-
-                    bs->cf_qq[ctr]  = cfq;
-
-                    for (j = 0; j < lens[i]; ++j) {
-                        mpz_init(cfq[j]);
-                    }
-                    for (j = off; j < off+lens[i]; ++j) {
-                        mpz_divexact(mul, prod_den, *(cfs_qq[2*j+1]));
-                        mpz_mul(cfq[j-off], mul, *(cfs_qq[2*j]));
-                    }
-                    sort_terms_qq(&(bs->cf_qq[ctr]), &(bs->hm[ctr]), ht);
-                    ctr++;
-                }
-                off +=  lens[i];
-            }
-            mpz_clears(prod_den, mul, NULL);
-            break;
-        default:
-            exit(1);
-    }
     /* maybe some input elements are invalid, so reset ngens here */
     ngens = ctr;
 

@@ -1,4 +1,37 @@
+#include "../../../src/neogb/f4.h"
 #include "../../../src/neogb/io.h"
+
+/* Signed coefficients must survive input import unchanged, even when
+ * their magnitude exceeds the field characteristic. */
+static int test_signed_coefficients(void)
+{
+    const uint32_t primes[] = {101, 32003, 1073741827};
+    static const int32_t lens[] = {2};
+    static const int32_t exps[] = {1, 0, 0, 1};
+    static const int32_t cfs[][2] = {
+        {1, -102}, {1, -32004}, {1, -1073741828}
+    };
+
+    for (size_t i = 0; i < sizeof(primes) / sizeof(primes[0]); ++i) {
+        int32_t bld = 0, *blen = NULL, *bexp = NULL;
+        void *bcf = NULL;
+        const int64_t nterms = export_f4(malloc, &bld, &blen, &bexp, &bcf,
+                lens, exps, cfs[i], primes[i], 0, 0, 2, 1, 12,
+                1, 0, 0, 2, 1, 0, 0);
+        const int32_t *cf = bcf;
+        const int ok = bld == 1 && nterms == 2 && blen[0] == 2
+            && memcmp(bexp, exps, sizeof(exps)) == 0
+            && cf[0] == 1 && cf[1] == (int32_t)primes[i] - 1;
+        free(blen);
+        free(bexp);
+        free(bcf);
+        if (!ok) {
+            return 1;
+        }
+    }
+
+    return 0;
+}
 
 int main(void)
 {
@@ -47,5 +80,6 @@ int main(void)
     if (truncate_lifting != 0) return 1;
     if (info_level != 2) return 1;
 
-    return 0;
+    free(invalid_gens);
+    return test_signed_coefficients();
 }
