@@ -3,7 +3,7 @@ libneogb_la_SOURCES = libneogb.h gb.c
 libneogb_ladir			=	$(includedir)/msolve/neogb
 libneogb_la_HEADERS	=libneogb.h basis.h data.h engine.h f4.h sba.h hash.h \
 					 io.h modular.h nf.h f4sat.h sort_r.h meta_data.h \
-					 tools.h update.h order.h
+					 tools.h update.h order.h res.h
 libneogb_la_LDFLAGS	= -version-info $(LT_VERSION)
 libneogb_la_CFLAGS	= $(BRANCH_ALIGN_FLAGS) $(OPENMP_CFLAGS) -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare
 
@@ -48,6 +48,9 @@ EXTRA_DIST	=		basis.h \
 								modular.c \
 								nf.c \
 								order.c \
+								res.h \
+								res_internal.h \
+								res_grading.c \
 								meta_data.c \
 								symbol.c \
 								tools.c \

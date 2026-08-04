@@ -61,6 +61,7 @@ neogb_gf2
 neogb_zz
 openmp_threads
 neogb_order_block
+/neogb_res_*
 msolve-*.tar.gz
 msolve-*/
 src/msolve/msolve-version.h

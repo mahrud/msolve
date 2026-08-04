@@ -35,6 +35,7 @@
 #include "hash.c"     /* hash table stuff */
 #include "order.c"    /* order and comparison procedures */
 #include "gf2_ext.c"  /* arithmetic in GF(16) and GF(256) */
+#include "res_grading.c" /* gradings by a f.g. abelian group */
 #include "basis.c"    /* basis and polynomial handling */
 #include "la_ff_8.c"  /* finite field linear algebra (8 bit) */
 #include "la_ff_16.c" /* finite field linear algebra (16 bit) */
@@ -56,4 +57,3 @@
 #include "nf.c"       /* implemenation of normal form algorithm */
 #include "f4sat.c"    /* implemenation of saturation algorithm */
 #include "modular.c"  /* implemenation of modular Groebner for F4 */
-

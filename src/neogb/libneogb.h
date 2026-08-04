@@ -24,6 +24,7 @@
 
 #include "data.h"
 #include "order.h"
+#include "res.h"
 #include "basis.h"
 #include "engine.h"
 #include "f4.h"
