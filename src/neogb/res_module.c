@@ -1051,6 +1051,14 @@ static int module_gb_from_input(
         st->max_gb_degree = (deg_t)(h > (int64_t)INT32_MAX ? INT32_MAX : h);
     }
 
+    /* A syzygy limit only means anything where there is an adjoined block
+     * to read relations off, which the caller says by passing its lower
+     * boundary; everywhere else the round loop has nothing to count. */
+    if (stop != NULL && stop->syz_limit > 0 && syz_comp_lo > 0) {
+        st->syz_limit   = stop->syz_limit;
+        st->syz_comp_lo = syz_comp_lo;
+    }
+
     int32_t err = 0;
     bs_t *gb = NULL;
 
@@ -1614,6 +1622,375 @@ static int64_t export_resolution_data(
     return nterms;
 }
 
+/* --- syzygies of the input generators -------------------------------- *
+ *
+ * The graph module trick.  Adjoin one new component per input generator
+ * and one extra term e_{nr_rows+j} to generator j; under position over
+ * term with the original components first, an element of the Gröbner
+ * basis whose original components all vanish is exactly a relation among
+ * the generators, read off its new components.  No frame and no
+ * differential are involved -- this is a module Gröbner basis and nothing
+ * else, which is the whole reason msolve can do it at all despite
+ * discarding the change of basis from the input to the Gröbner basis. */
+static int64_t module_syz_of_input(
+        void *(*mallocp) (size_t),
+        int32_t *nlevels,
+        int32_t **ranks,
+        int32_t **degs,
+        int32_t **dlen,
+        int32_t **dexp,
+        int32_t **dcomp,
+        void **dcf,
+        const int32_t *lens,
+        const int32_t *exps,
+        const int32_t *comps,
+        const void *cfs,
+        const int32_t *row_degs,
+        const int32_t *col_degs,
+        const uint32_t field_char,
+        const int32_t mon_order,
+        const res_strat_t * const strat,
+        const res_grading_t * const grading,
+        const res_stop_t * const stop,
+        const res_quot_t * const quot,
+        const int32_t nr_vars,
+        const int32_t nr_rows,
+        const int32_t nr_gens,
+        const int32_t ht_size,
+        const int32_t nr_threads,
+        const int32_t max_nr_pairs,
+        const int32_t la_option,
+        const int32_t info_level,
+        const int32_t max_level,
+        int32_t *kernel_rank
+        )
+{
+    int32_t i, j;
+    int64_t t, nterms = 0;
+    module_input_t mi;
+
+    int32_t *lens2 = NULL, *exps2 = NULL, *comps2 = NULL, *cfs2 = NULL;
+    int32_t *rdeg  = NULL, *sylen = NULL;
+    int64_t *syidx = NULL;
+    res_dgrp_t *grp = NULL;
+
+    if (kernel_rank != NULL) {
+        *kernel_rank = -1;
+    }
+    memset(&mi, 0, sizeof(module_input_t));
+
+    if (nr_rows < 1 || nr_gens < 1 || nr_vars < 1) {
+        fprintf(ERRSTREAM, "Empty module input.\n");
+        return 0;
+    }
+
+    if ((uint64_t)nr_rows + (uint64_t)nr_gens > EXP_MAX) {
+        fprintf(ERRSTREAM, "The graph module has more components than the "
+                "exponent table can represent.\n");
+        return 0;
+    }
+
+    /* The grading is needed here, before the Gröbner basis, because the
+     * adjoined component of generator j carries that generator's own
+     * multidegree and there is nowhere else to compute it. */
+    grp = res_dgrp_of_grading(grading, nr_vars);
+    if (grp == NULL) {
+        return 0;
+    }
+    const len_t glen = grp->len;
+
+    int64_t nt = 0;
+    for (i = 0; i < nr_gens; ++i) {
+        if (lens[i] < 0 || (lens[i] == 0 && col_degs == NULL)) {
+            fprintf(ERRSTREAM, "Generator %d has no terms.\n", i);
+            goto cleanup;
+        }
+        nt += lens[i];
+        if (nt > INT32_MAX - nr_gens) {
+            fprintf(ERRSTREAM, "The graph module is too large to index.\n");
+            goto cleanup;
+        }
+    }
+    for (t = 0; t < nt; ++t) {
+        if (comps[t] < 1 || comps[t] > nr_rows) {
+            fprintf(ERRSTREAM, "Term %ld has component %d, outside the range "
+                    "1 to %d.\n", (long)t, comps[t], nr_rows);
+            goto cleanup;
+        }
+    }
+
+    const int32_t nr2 = nr_rows + nr_gens;
+    const int64_t nt2 = nt + nr_gens;
+    if ((uint64_t)nt2 > SIZE_MAX / sizeof(int32_t)
+            || (uint64_t)nt2 > SIZE_MAX / (uint64_t)nr_vars
+                / sizeof(int32_t)
+            || (uint64_t)nr2 > SIZE_MAX / glen / sizeof(int32_t)) {
+        fprintf(ERRSTREAM, "The graph module is too large to allocate.\n");
+        goto cleanup;
+    }
+
+    lens2  = (int32_t *)malloc((unsigned long)nr_gens * sizeof(int32_t));
+    exps2  = (int32_t *)calloc(
+            (size_t)nt2 * (size_t)nr_vars,
+            sizeof(int32_t));
+    comps2 = (int32_t *)malloc(
+            (size_t)nt2 * sizeof(int32_t));
+    cfs2   = (int32_t *)malloc(
+            (size_t)nt2 * sizeof(int32_t));
+    rdeg   = (int32_t *)calloc(
+            (unsigned long)nr2 * (unsigned long)glen, sizeof(int32_t));
+    if (lens2 == NULL || exps2 == NULL || comps2 == NULL
+            || cfs2 == NULL || rdeg == NULL) {
+        goto cleanup;
+    }
+
+    /* Row degrees are passed through unnormalized; module_gb_from_input
+     * applies the same normalization every other entry point gets, so both
+     * report the same table. */
+    if (row_degs != NULL) {
+        memcpy(rdeg, row_degs,
+                (unsigned long)nr_rows * (unsigned long)glen * sizeof(int32_t));
+    }
+
+    const int32_t *icf = (const int32_t *)cfs;
+    int64_t off = 0, off2 = 0;
+    for (i = 0; i < nr_gens; ++i) {
+        lens2[i] = lens[i] + 1;
+        /* the generator's multidegree, read off its first term; for the
+         * graded input this machinery is about, every term agrees */
+        int32_t * const degree = rdeg + (int64_t)(nr_rows + i) * glen;
+        if (col_degs != NULL) {
+            memcpy(degree, col_degs + (int64_t)i * glen,
+                    (size_t)glen * sizeof(int32_t));
+        } else if (module_term_multidegree(grp, degree, exps + off * nr_vars,
+                    rdeg + (int64_t)(comps[off] - 1) * glen)) {
+            goto cleanup;
+        }
+
+        for (t = 0; t < lens[i]; ++t) {
+            for (j = 0; j < nr_vars; ++j) {
+                exps2[(off2 + t) * nr_vars + j] = exps[(off + t) * nr_vars + j];
+            }
+            comps2[off2 + t] = comps[off + t];
+            cfs2[off2 + t]   = icf[off + t];
+        }
+        /* ... and the tautological term e_{nr_rows + i} */
+        comps2[off2 + lens[i]] = nr_rows + i + 1;
+        cfs2[off2 + lens[i]]   = 1;
+
+        off  += lens[i];
+        off2 += lens2[i];
+    }
+
+    if (module_gb_from_input(&mi, lens2, exps2, comps2, cfs2, rdeg,
+                field_char, mon_order, NULL, strat, 1 /* a resolution follows */,
+                grading, stop, quot, NULL, nr_rows, nr_vars, nr2,
+                nr_gens, ht_size, nr_threads, max_nr_pairs, la_option,
+                1 /* reduce */, info_level)) {
+        goto cleanup;
+    }
+    if (!module_input_is_graded(&mi)) {
+        goto cleanup;
+    }
+
+    bs_t * const gb = mi.gb;
+    md_t * const st = mi.st;
+    ht_t *bht       = gb->ht;
+
+    /* At the level bound only injectivity matters. The reduced graph basis
+     * already contains the kernel, so its leading components suffice. */
+    if (kernel_rank != NULL && dlen == NULL) {
+        *kernel_rank = count_syzygies(gb, nr_rows);
+        goto cleanup;
+    }
+
+    /* pick out the elements supported in the adjoined components */
+    sylen = (int32_t *)malloc(
+            (unsigned long)(gb->lml > 0 ? gb->lml : 1) * sizeof(int32_t));
+    syidx = (int64_t *)malloc(
+            (unsigned long)(gb->lml > 0 ? gb->lml : 1) * sizeof(int64_t));
+    if (sylen == NULL || syidx == NULL) {
+        goto cleanup;
+    }
+
+    /* Keep only the first syz_rows rows of the syzygy matrix, i.e. only
+     * the terms sitting in the first syz_rows adjoined components.  This
+     * is a projection of each syzygy onto those coordinates, so a column
+     * whose every term is dropped is the zero syzygy and goes with them.
+     * 0 keeps everything, and so does any bound at or above nr_gens. */
+    const int32_t syrows =
+        (stop != NULL && stop->syz_rows > 0 && stop->syz_rows < nr_gens)
+        ? stop->syz_rows : nr_gens;
+    /* The round loop has already stopped on this, so what is left here is
+     * to report no more than was asked for: the basis it stopped with can
+     * hold one or two syzygies past the limit, the last round having
+     * produced several at once. */
+    const int32_t sylimit =
+        (stop != NULL && stop->syz_limit > 0) ? stop->syz_limit : INT32_MAX;
+
+    int32_t nsyz = 0;
+    int64_t syterms = 0;
+    for (i = 0; i < (int32_t)gb->lml && nsyz < sylimit; ++i) {
+        const bl_t bi   = gb->lmps[i];
+        const hm_t *hm  = gb->hm[bi];
+        if (hm == NULL) {
+            continue;
+        }
+        /* Position over term puts the original components first, so the
+         * lead term alone would decide.  Every term is looked at anyway:
+         * that turns "the original components vanish" from something
+         * inferred from the order into something seen, and it is exactly
+         * the statement that this column is a relation among the
+         * generators, which is why the syzygies of the input need no
+         * separate d_1 o d_2 = 0 check. */
+        int pure = 1;
+        int32_t klen = 0;
+        for (t = 0; t < (int64_t)hm[LENGTH]; ++t) {
+            const int32_t c = (int32_t)bht->ev[hm[OFFSET+t]][bht->cpos];
+            if (c <= nr_rows) {
+                pure = 0;
+                break;
+            }
+            if (c - nr_rows <= syrows) {
+                klen++;
+            }
+        }
+        if (!pure || klen == 0) {
+            continue;
+        }
+        syidx[nsyz] = bi;
+        sylen[nsyz] = klen;
+        syterms    += (int64_t)klen;
+        nsyz++;
+    }
+
+    const int32_t nlv = (max_level == 1 || nsyz == 0) ? 2 : 3;
+    if (nlv == 2) {
+        syterms = 0;
+        nsyz    = 0;
+    }
+
+    /* Iterated input resolutions already own d_1 and its degrees. They
+     * need only the kernel columns and their count from this call. */
+    nterms = kernel_rank != NULL ? syterms : nt + syterms;
+    if (nterms > (int64_t)INT32_MAX / (int64_t)nr_vars) {
+        fprintf(ERRSTREAM,
+                "The resolution is too large to store in flat arrays.\n");
+        nterms = 0;
+        goto cleanup;
+    }
+
+    const int64_t ngens = kernel_rank != NULL ? 0 : (int64_t)nr_rows + nr_gens + nsyz;
+    const int64_t ncols = kernel_rank != NULL ? nsyz : (int64_t)nr_gens + nsyz;
+
+    const size_t sizes[6] = {
+        kernel_rank == NULL ? (size_t)nlv * sizeof(int32_t) : 0,
+        (size_t)ngens * sizeof(int32_t),
+        (size_t)ncols * sizeof(int32_t),
+        (size_t)nterms * (size_t)nr_vars * sizeof(int32_t),
+        (size_t)nterms * sizeof(int32_t),
+        (size_t)nterms * sizeof(int32_t)
+    };
+    void *arrays[6] = {NULL};
+    const int alloc_failed = module_alloc_arrays(mallocp, 6, sizes, arrays);
+    if (kernel_rank == NULL) {
+        *ranks = arrays[0];
+        *degs = arrays[1];
+    }
+    int32_t *dg = arrays[1];
+    int32_t *dl = *dlen  = arrays[2];
+    int32_t *de = *dexp  = arrays[3];
+    int32_t *dc = *dcomp = arrays[4];
+    int32_t *cf = *dcf   = arrays[5];
+    if (alloc_failed) {
+        nterms = 0;
+        goto cleanup;
+    }
+
+    int64_t cg = 0, cl = 0, ce = 0, cc = 0;
+    if (kernel_rank == NULL) {
+        (*ranks)[0] = nr_rows;
+        (*ranks)[1] = nr_gens;
+        if (nlv == 3) {
+            (*ranks)[2] = nsyz;
+        }
+        /* The normalized heft degrees, as in the rest of this interface. */
+        for (i = 0; i < nr2; ++i) {
+            dg[cg++] = module_row_heft(grp, mi.rowmd + (int64_t)i * glen);
+        }
+
+        /* d_1 is the caller's matrix, only reduced into [0, p). */
+        const uint32_t fc = st->fc;
+        off = 0;
+        for (i = 0; i < nr_gens; ++i) {
+            dl[cl++] = lens[i];
+            for (t = 0; t < lens[i]; ++t) {
+                for (j = 0; j < nr_vars; ++j) {
+                    de[ce++] = exps[(off + t) * nr_vars + j];
+                }
+                dc[cc] = comps[off + t];
+                cf[cc] = reduce_signed_coefficient(icf[off + t], fc);
+                cc++;
+            }
+            off += lens[i];
+        }
+    }
+
+    /* d_2 is the syzygies, with the adjoined components folded back onto
+     * the generators they index.  The generator degree is read off the
+     * lead term even when syrows drops it: the input is graded, so every
+     * term of a syzygy carries the same heft degree, component shifts
+     * included, and that is what the projection preserves. */
+    for (i = 0; i < nsyz; ++i) {
+        const hm_t *hm = gb->hm[syidx[i]];
+        if (kernel_rank == NULL) {
+            dg[cg++] = (int32_t)bht->hd[hm[OFFSET]].deg;
+        }
+        dl[cl++] = sylen[i];
+        for (t = 0; t < (int64_t)hm[LENGTH]; ++t) {
+            const exp_t * const ev = bht->ev[hm[OFFSET+t]];
+            if ((int32_t)ev[bht->cpos] - nr_rows > syrows) {
+                continue;
+            }
+            for (j = 1; j <= nr_vars; ++j) {
+                de[ce++] = (int32_t)ev[j];
+            }
+            dc[cc] = (int32_t)ev[bht->cpos] - nr_rows;
+            switch (st->ff_bits) {
+                case 8:
+                    cf[cc] = (int32_t)gb->cf_8[hm[COEFFS]][t];
+                    break;
+                case 16:
+                    cf[cc] = (int32_t)gb->cf_16[hm[COEFFS]][t];
+                    break;
+                default:
+                    cf[cc] = (int32_t)gb->cf_32[hm[COEFFS]][t];
+                    break;
+            }
+            cc++;
+        }
+    }
+
+    if (kernel_rank != NULL) {
+        *kernel_rank = nsyz;
+    } else {
+        *nlevels = nlv;
+    }
+
+cleanup:
+    free(lens2);
+    free(exps2);
+    free(comps2);
+    free(cfs2);
+    free(rdeg);
+    free(sylen);
+    free(syidx);
+    res_dgrp_free(&grp);
+    module_input_clear(&mi);
+
+    return nterms;
+}
+
 int64_t export_module_resolution(
         void *(*mallocp) (size_t),
         int32_t *nlevels,
@@ -1667,6 +2044,25 @@ int64_t export_module_resolution(
         return 0;
     }
 
+    if (syz_of == RES_SYZ_OF_INPUT) {
+        if (strat != NULL
+                && (strat->base != RES_MORD_POT || strat->pos != RES_POS_DOWN)) {
+            fprintf(ERRSTREAM, "Input syzygies require position over term "
+                    "with smaller components first.\n");
+            return 0;
+        }
+        if (max_level > 2) {
+            fprintf(ERRSTREAM, "Syzygies of the input generators stop at "
+                    "level 2 in this entry point; use "
+                    "export_module_input_resolution for higher levels.\n");
+            return 0;
+        }
+        return module_syz_of_input(mallocp, nlevels, ranks, degs,
+                dlen, dexp, dcomp, dcf, lens, exps, comps, cfs, row_degs,
+                NULL, field_char, mon_order, strat, grading, stop, quot, nr_vars,
+                nr_rows, nr_gens, ht_size, nr_threads, max_nr_pairs,
+                la_option, info_level, max_level == 0 ? 2 : max_level, NULL);
+    }
     if (syz_of != RES_SYZ_OF_GB) {
         fprintf(ERRSTREAM, "Unknown syzygy flavour %d.\n", syz_of);
         return 0;

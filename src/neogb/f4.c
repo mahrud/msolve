@@ -712,6 +712,31 @@ static void substitute_linear_generators_p(
         md_t *md
         );
 
+/* In the graph module the original components come first in POT.
+ * A nonredundant basis element leading in an adjoined component
+ * therefore gives one of the relations that will be exported. */
+static int32_t count_syzygies(
+        const bs_t * const bs,
+        const int32_t nr_rows
+        )
+{
+    const ht_t * const ht = bs->ht;
+    len_t i;
+    int32_t n = 0;
+
+    for (i = 0; i < bs->lml; ++i) {
+        const hm_t * const hm = bs->hm[bs->lmps[i]];
+        if (hm == NULL) {
+            continue;
+        }
+        if ((int32_t)ht->ev[hm[OFFSET]][ht->cpos] > nr_rows) {
+            n++;
+        }
+    }
+
+    return n;
+}
+
 static int32_t initialize_f4(
         bs_t **lbsp,
         md_t **lmdp,
@@ -2889,6 +2914,9 @@ static bs_t *run_f4(
                 reduce_tails_by_linear_elements_p(bs, md,
                         bs->ld - (len_t)md->np);
             }
+        }
+        if (!done && md->syz_limit > 0) {
+            done = count_syzygies(bs, md->syz_comp_lo) >= md->syz_limit;
         }
 
         if (!no_round) {

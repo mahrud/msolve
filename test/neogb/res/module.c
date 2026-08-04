@@ -249,6 +249,156 @@ static void res_test_module_gb_rejects_bad_input(
             "characteristic zero is refused");
 }
 
+static void res_test_syz_of_input_elimination_order(
+        void
+        )
+{
+    const int32_t lens[] = {1, 1};
+    const int32_t exps[] = {1, 1};
+    const int32_t comps[] = {1, 1};
+    const int32_t cfs[] = {1, 1};
+
+    res_strat_t strat = res_strat_default();
+    res_res_t r;
+    res_run_resolution(&r, lens, exps, comps, cfs, NULL,
+            1, 1, 2, 2, RES_SYZ_OF_INPUT, &strat);
+    RES_CHECK(r.nlv == 3 && r.ranks[2] == 1,
+            "the graph elimination order finds the relation between x and x");
+    res_free_resolution(&r);
+
+    strat.pos = RES_POS_UP;
+    res_run_resolution(&r, lens, exps, comps, cfs, NULL,
+            1, 1, 2, 2, RES_SYZ_OF_INPUT, &strat);
+    RES_CHECK(r.nlv == 0 && r.nterms == 0,
+            "the graph rejects a reversed component order");
+    res_free_resolution(&r);
+
+    strat.pos = RES_POS_DOWN;
+    strat.base = RES_MORD_TOP;
+    res_run_resolution(&r, lens, exps, comps, cfs, NULL,
+            1, 1, 2, 2, RES_SYZ_OF_INPUT, &strat);
+    RES_CHECK(r.nlv == 0 && r.nterms == 0,
+            "the graph rejects term over position");
+    res_free_resolution(&r);
+}
+
+/* The three Koszul relations, and nothing else: here the input generators
+ * are already a Gröbner basis and already minimal, so the graph module
+ * trick has to reproduce Macaulay2's syz exactly. */
+static void res_test_syz_of_input_koszul(
+        void
+        )
+{
+    const int32_t lens[3]  = {1, 1, 1};
+    const int32_t exps[9]  = {1,0,0,  0,1,0,  0,0,1};
+    const int32_t cfs[3]   = {1, 1, 1};
+    const int32_t comps[3] = {1, 1, 1};
+    const int32_t ranks[]  = {1, 3, 3, -1};
+    const int32_t degs[]   = {0,  1,1,1,  2,2,2};
+    const int32_t p        = RES_FC;
+
+    /* d_1 is the caller's matrix, in the caller's order */
+    const int32_t rlen[6]  = {1, 1, 1,  2, 2, 2};
+    const int32_t rexp[]   = {
+        1,0,0,   0,1,0,   0,0,1,
+        0,0,1, 0,1,0,   0,0,1, 1,0,0,   0,1,0, 1,0,0
+    };
+    const int32_t rcomp[]  = {1, 1, 1,  2,3,  1,3,  1,2};
+    const int32_t rcf[]    = {1, 1, 1,  1,p-1,  1,p-1,  1,p-1};
+
+    res_check_resolution("the syzygies of (x,y,z) are the three Koszul "
+            "relations",
+            lens, exps, comps, cfs, NULL, 3, 1, 3, 2, RES_SYZ_OF_INPUT,
+            ranks, degs);
+
+    res_res_t r;
+    res_run_resolution(&r, lens, exps, comps, cfs, NULL,
+            3, 1, 3, 2, RES_SYZ_OF_INPUT, RES_STRATEGY(RES_MORD_POT));
+    if (r.nterms == 9 && r.nlv == 3) {
+        res_check_differential("the Koszul syzygy matrix matches its "
+                "reference entry for entry", &r, 3, rlen, rexp, rcomp, rcf);
+    } else {
+        RES_CHECK(0, "the Koszul syzygy matrix has nine terms");
+    }
+    res_free_resolution(&r);
+}
+
+/* The catalecticant {{x,y,z},{y,z,w}} has a single syzygy, the vector of
+ * signed maximal minors; this is Macaulay2's syz A term for term. */
+static void res_test_syz_of_input_catalecticant(
+        void
+        )
+{
+    const int32_t lens[3]  = {2, 2, 2};
+    const int32_t exps[24] = {
+        1,0,0,0,  0,1,0,0,
+        0,1,0,0,  0,0,1,0,
+        0,0,1,0,  0,0,0,1
+    };
+    const int32_t cfs[6]   = {1, 1, 1, 1, 1, 1};
+    const int32_t comps[6] = {1, 2, 1, 2, 1, 2};
+    const int32_t rd[2]    = {0, 0};
+    const int32_t ranks[]  = {2, 3, 1, -1};
+    const int32_t degs[]   = {0,0,  1,1,1,  3};
+    const int32_t p        = RES_FC;
+
+    const int32_t rlen[4]  = {2, 2, 2,  6};
+    const int32_t rexp[]   = {
+        1,0,0,0, 0,1,0,0,
+        0,1,0,0, 0,0,1,0,
+        0,0,1,0, 0,0,0,1,
+        /* z^2 - yw, -yz + xw, y^2 - xz */
+        0,0,2,0, 0,1,0,1,
+        0,1,1,0, 1,0,0,1,
+        0,2,0,0, 1,0,1,0
+    };
+    const int32_t rcomp[]  = {1,2, 1,2, 1,2,  1,1,2,2,3,3};
+    const int32_t rcf[]    = {1,1, 1,1, 1,1,  1,p-1, p-1,1, 1,p-1};
+
+    res_check_resolution("the catalecticant has one syzygy, in degree 3",
+            lens, exps, comps, cfs, rd, 4, 2, 3, 2, RES_SYZ_OF_INPUT,
+            ranks, degs);
+
+    res_res_t r;
+    res_run_resolution(&r, lens, exps, comps, cfs, rd,
+            4, 2, 3, 2, RES_SYZ_OF_INPUT, RES_STRATEGY(RES_MORD_POT));
+    if (r.nterms == 12 && r.nlv == 3) {
+        res_check_differential("the catalecticant syzygy is the vector of "
+                "signed maximal minors", &r, 4, rlen, rexp, rcomp, rcf);
+    } else {
+        RES_CHECK(0, "the catalecticant syzygy matrix has twelve terms");
+    }
+    res_free_resolution(&r);
+}
+
+/* Where the two flavours part company.  For the twisted cubic the input
+ * generators are a Gröbner basis, so the Schreyer syzygies of the basis
+ * are the two Hilbert--Burch columns, while the graph module produces a
+ * Gröbner basis of the same syzygy module and that has a third, redundant
+ * element in degree 4.  Both generate what Macaulay2's syz generates --
+ * res_reference.m2 checks the module equality -- but only the first is
+ * minimal. */
+static void res_test_syz_of_input_is_a_basis_not_a_minimal_one(
+        void
+        )
+{
+    const int32_t lens[3]  = {2, 2, 2};
+    const int32_t exps[24] = {
+        1,0,1,0,  0,2,0,0,
+        1,0,0,1,  0,1,1,0,
+        0,1,0,1,  0,0,2,0
+    };
+    const int32_t cfs[6]   = {1, -1, 1, -1, 1, -1};
+    const int32_t comps[6] = {1, 1, 1, 1, 1, 1};
+    const int32_t ranks[]  = {1, 3, 3, -1};
+    const int32_t degs[]   = {0,  2,2,2,  3,3,4};
+
+    res_check_resolution("the syzygies of the twisted cubic generators are "
+            "a Gröbner basis of the syzygy module, so 3 rather than 2",
+            lens, exps, comps, cfs, NULL, 4, 1, 3, 2, RES_SYZ_OF_INPUT,
+            ranks, degs);
+}
+
 /* The heft degree of element k, read off its lead term: the input is
  * homogeneous, so any term would do. */
 static int32_t res_gb_degree(
@@ -518,8 +668,197 @@ static void res_test_gb_degree_limit_rejects_bad_scale(
     res_free_module_gb(&gi);
 }
 
+/* SyzygyLimit.  The three Koszul relations of (x,y,z) all turn up in the
+ * same round, so the round loop cannot stop after exactly one of them --
+ * the cap on the export is what makes the count come out.  Both halves
+ * matter and this test pins the visible half; that the round loop really
+ * does stop early is what res_test_syz_limit_stops_early checks. */
+static void res_test_syz_limit(
+        void
+        )
+{
+    const int32_t lens[3]  = {1, 1, 1};
+    const int32_t exps[9]  = {1,0,0,  0,1,0,  0,0,1};
+    const int32_t cfs[3]   = {1, 1, 1};
+    const int32_t comps[3] = {1, 1, 1};
+    int32_t lim;
+
+    for (lim = 1; lim <= 5; ++lim) {
+        const int32_t want = lim < 3 ? lim : 3;
+        res_stop_t stop = res_stop_none();
+        res_res_t r;
+        stop.syz_limit = lim;
+
+        res_run_resolution_stop(&r, lens, exps, comps, cfs, NULL,
+                3, 1, 3, 2, RES_SYZ_OF_INPUT, RES_STRATEGY(RES_MORD_POT),
+                NULL, &stop);
+
+        RES_CHECK(r.nlv == 3 && r.ranks[0] == 1 && r.ranks[1] == 3
+                && r.ranks[2] == want,
+                "a syzygy limit reports that many Koszul relations, or all "
+                "of them if it asks for more than there are");
+
+        res_free_resolution(&r);
+    }
+}
+
+/* That the limit is a genuine early stop and not only a cap on the output.
+ * The twisted cubic's syzygy module has a Gröbner basis of three elements,
+ * two in degree 3 and a redundant one in degree 4; asking for two stops in
+ * degree 3, so the degree 4 element is never computed, and the reported
+ * degrees say so. */
+static void res_test_syz_limit_stops_early(
+        void
+        )
+{
+    const int32_t lens[3]  = {2, 2, 2};
+    const int32_t exps[24] = {
+        1,0,1,0,  0,2,0,0,
+        1,0,0,1,  0,1,1,0,
+        0,1,0,1,  0,0,2,0
+    };
+    const int32_t cfs[6]   = {1, RES_FC-1, 1, RES_FC-1, 1, RES_FC-1};
+    const int32_t comps[6] = {1, 1, 1, 1, 1, 1};
+
+    res_stop_t stop = res_stop_none();
+    res_res_t r;
+    stop.syz_limit = 2;
+
+    res_run_resolution_stop(&r, lens, exps, comps, cfs, NULL,
+            4, 1, 3, 2, RES_SYZ_OF_INPUT, RES_STRATEGY(RES_MORD_POT),
+            NULL, &stop);
+
+    RES_CHECK(r.nlv == 3 && r.ranks[2] == 2,
+            "asking for two of the twisted cubic's three syzygies gives two");
+    if (r.nlv == 3 && r.ranks[2] == 2) {
+        /* degs is laid out level by level: 1 + 3 entries come first */
+        RES_CHECK(r.degs[4] == 3 && r.degs[5] == 3,
+                "and they are the two of degree 3, so the degree 4 element "
+                "was never reached");
+    }
+
+    res_free_resolution(&r);
+}
+
+/* SyzygyRows projects each syzygy onto its first rows and drops the
+ * columns that become zero.  For the Koszul relations of (x,y,z) --
+ * z*e2 - y*e3, z*e1 - x*e3, y*e1 - x*e2 -- keeping one row kills the
+ * first column outright and leaves the other two with a single term
+ * each.  Note the result is deliberately no longer a complex: this is a
+ * submatrix of the syzygy matrix, so d_1 o d_2 is not zero and the test
+ * does not ask for it. */
+static void res_test_syz_rows(
+        void
+        )
+{
+    const int32_t lens[3]  = {1, 1, 1};
+    const int32_t exps[9]  = {1,0,0,  0,1,0,  0,0,1};
+    const int32_t cfs[3]   = {1, 1, 1};
+    const int32_t comps[3] = {1, 1, 1};
+    const int32_t p        = RES_FC;
+
+    /* one row: d_1 unchanged, then z*e1 and y*e1 */
+    const int32_t rlen1[5] = {1, 1, 1,  1, 1};
+    const int32_t rexp1[]  = {
+        1,0,0,   0,1,0,   0,0,1,
+        0,0,1,   0,1,0
+    };
+    const int32_t rcomp1[] = {1, 1, 1,  1, 1};
+    const int32_t rcf1[]   = {1, 1, 1,  1, 1};
+
+    /* two rows: every column keeps something, the first only its e2 term */
+    const int32_t rlen2[6] = {1, 1, 1,  1, 1, 2};
+    const int32_t rexp2[]  = {
+        1,0,0,   0,1,0,   0,0,1,
+        0,0,1,
+        0,0,1,
+        0,1,0, 1,0,0
+    };
+    const int32_t rcomp2[] = {1, 1, 1,  2,  1,  1,2};
+    const int32_t rcf2[]   = {1, 1, 1,  1,  1,  1,p-1};
+
+    res_stop_t s1 = res_stop_none(), s2 = res_stop_none(), s3 = res_stop_none();
+    res_res_t r1, r2, r3;
+    s1.syz_rows = 1;
+    s2.syz_rows = 2;
+    s3.syz_rows = 3;
+
+    res_run_resolution_stop(&r1, lens, exps, comps, cfs, NULL,
+            3, 1, 3, 2, RES_SYZ_OF_INPUT, RES_STRATEGY(RES_MORD_POT),
+            NULL, &s1);
+    RES_CHECK(r1.nlv == 3 && r1.ranks[2] == 2 && r1.nterms == 5,
+            "keeping one syzygy row drops the column supported on the "
+            "other two");
+    if (r1.nlv == 3 && r1.ranks[2] == 2 && r1.nterms == 5) {
+        res_check_differential("the surviving columns are the projections "
+                "of the Koszul relations onto their first coordinate",
+                &r1, 3, rlen1, rexp1, rcomp1, rcf1);
+    }
+    res_free_resolution(&r1);
+
+    res_run_resolution_stop(&r2, lens, exps, comps, cfs, NULL,
+            3, 1, 3, 2, RES_SYZ_OF_INPUT, RES_STRATEGY(RES_MORD_POT),
+            NULL, &s2);
+    RES_CHECK(r2.nlv == 3 && r2.ranks[2] == 3 && r2.nterms == 7,
+            "keeping two syzygy rows keeps every column, one of them with "
+            "a single term");
+    if (r2.nlv == 3 && r2.ranks[2] == 3 && r2.nterms == 7) {
+        res_check_differential("and the entries are the ones of the full "
+                "syzygy matrix, in place", &r2, 3, rlen2, rexp2, rcomp2,
+                rcf2);
+    }
+    res_free_resolution(&r2);
+
+    /* asking for as many rows as there are generators is no restriction */
+    res_run_resolution_stop(&r3, lens, exps, comps, cfs, NULL,
+            3, 1, 3, 2, RES_SYZ_OF_INPUT, RES_STRATEGY(RES_MORD_POT),
+            NULL, &s3);
+    RES_CHECK(r3.nlv == 3 && r3.ranks[2] == 3 && r3.nterms == 9,
+            "a row bound at the number of generators changes nothing");
+    res_free_resolution(&r3);
+}
+
+static void res_test_module_exponent_capacity(
+        void
+        )
+{
+    const int32_t lens[] = {1, 1};
+    const int32_t cfs[] = {1, 1};
+    const int32_t comps[] = {1, 1};
+
+    res_res_t r;
+    const int32_t exps[] = {1, 1};
+    res_run_resolution(&r, lens, exps, comps, cfs, NULL,
+            1, EXP_MAX, 2, 2, RES_SYZ_OF_INPUT, NULL);
+    RES_CHECK(r.nlv == 0 && r.nterms == 0,
+            "the graph rejects an augmented component count beyond EXP_MAX");
+    res_free_resolution(&r);
+
+#ifdef EXP32
+    const int32_t large_exps[] = {40000,0,  0,40000};
+    const int32_t ranks[] = {1, 2, 1, -1};
+    const int32_t degs[] = {0, 40000,40000, 80000};
+    res_check_resolution("the 32-bit frame supports lifts beyond 16 bits",
+            lens, large_exps, comps, cfs, NULL, 2, 1, 2, 2, RES_SYZ_OF_GB,
+            ranks, degs);
+
+    const int32_t heavy[] = {70000};
+    res_dgrp_t *g = res_dgrp_new(1, 0, NULL, 1, heavy, NULL);
+    RES_CHECK(g != NULL && g->vhdeg[0] == 70000,
+            "the 32-bit grading supports a variable heft beyond 16 bits");
+    res_dgrp_free(&g);
+#else
+    res_run_resolution(&r, lens, exps, comps, cfs, NULL,
+            1, EXP_MAX + 1, 2, 2, RES_SYZ_OF_GB, NULL);
+    RES_CHECK(r.nlv == 0 && r.nterms == 0,
+            "the module rejects a component count beyond EXP_MAX");
+    res_free_resolution(&r);
+#endif
+}
+
 int main(void)
 {
+    res_test_module_exponent_capacity();
     res_test_module_gb_rank_one(RES_MORD_POT,
             "a rank one module basis equals the ideal basis under POT");
     res_test_module_gb_rank_one(RES_MORD_TOP,
@@ -527,8 +866,15 @@ int main(void)
     res_test_module_gb_split_components();
     res_test_module_gb_rank_two();
     res_test_module_gb_rejects_bad_input();
+    res_test_syz_of_input_elimination_order();
+    res_test_syz_of_input_koszul();
+    res_test_syz_of_input_catalecticant();
+    res_test_syz_of_input_is_a_basis_not_a_minimal_one();
     res_test_gb_degree_limit();
     res_test_gb_degree_limit_multigraded();
     res_test_gb_degree_limit_rejects_bad_scale();
+    res_test_syz_limit();
+    res_test_syz_limit_stops_early();
+    res_test_syz_rows();
     return res_test_failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }

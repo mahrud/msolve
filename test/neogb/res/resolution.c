@@ -804,9 +804,19 @@ static void res_test_resolution_rejects_bad_input(
             "a rejected resolution allocates nothing");
     res_free_resolution(&r);
 
+    RES_CHECK(res_run_resolution(&r, lens, exps, comps, cfs, NULL,
+                3, 1, 3, 3, RES_SYZ_OF_INPUT, RES_STRATEGY(RES_MORD_POT)) == 0,
+            "syzygies of the input do not resolve past level 2");
+    res_free_resolution(&r);
+
     RES_CHECK(res_run_resolution(&r, ilens, iexps, icomps, icfs, NULL,
                 3, 1, 1, 0, RES_SYZ_OF_GB, RES_STRATEGY(RES_MORD_POT)) == 0,
             "an inhomogeneous ideal has no graded resolution");
+    res_free_resolution(&r);
+
+    RES_CHECK(res_run_resolution(&r, ilens, iexps, icomps, icfs, NULL,
+                3, 1, 1, 2, RES_SYZ_OF_INPUT, RES_STRATEGY(RES_MORD_POT)) == 0,
+            "an inhomogeneous ideal has no graded syzygy matrix either");
     res_free_resolution(&r);
 
     RES_CHECK(res_run_resolution(&r, xlens, xexps, xcomps, xcfs, NULL,
