@@ -1544,7 +1544,8 @@ int core_f4_multi(
 
     trace_t *tr = gmd->tr;
     if (tr == NULL || (tr->sgr == NULL && tr->ech) || !tr->fin
-            || tr->tc == NULL || n == 0 || n > ML || gbs->ht->boolean) {
+            || tr->tc == NULL || n == 0 || n > ML || gbs->ht->boolean
+            || gmd->bsz != NULL || gbs->ht->vwt != NULL || gbs->ht->cpos != 0) {
         return 0;
     }
     for (r = 0; r <= tr->ltd; ++r) {

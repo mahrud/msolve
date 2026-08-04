@@ -496,7 +496,7 @@ static int32_t echelonize_input_generators(
             r[j] = s2b[hcm[r[j]]];
         }
         deg_t deg = bht->hd[r[OFFSET]].deg;
-        if (md->nev > 0) {
+        if (bht->nbl > 1) {
             for (j = OFFSET+1; j < len; ++j) {
                 if (deg < bht->hd[r[j]].deg) {
                     deg = bht->hd[r[j]].deg;
@@ -778,7 +778,7 @@ static int32_t initialize_f4(
 
     /* the linear input generators give values to variables, which are
      * substituted in the other generators before any computation */
-    if (md->trace_level == NO_TRACER && md->nev == 0
+    if (md->trace_level == NO_TRACER && standard_ring_layout(bs->ht)
             && (md->fc & (md->fc - 1)) != 0 && md->zz == 0 && md->ff_bits >= 8
             && md->ff_bits <= 32 && bs->ht->mo == 0 && !bs->ht->boolean) {
         substitute_linear_generators_p(bs, md);
@@ -903,7 +903,7 @@ static int32_t initialize_f4(
         }
         /* the generators may hold linear elements, e.g. the elements of a
          * signature-based run F4 goes on from */
-        if (!done && md->trace_level == NO_TRACER && md->nev == 0
+        if (!done && md->trace_level == NO_TRACER && standard_ring_layout(bs->ht)
                 && (md->fc & (md->fc - 1)) != 0 && md->zz == 0 && md->ff_bits >= 8
                 && md->ff_bits <= 32 && bs->ht->mo == 0
                 && !bs->ht->boolean) {
@@ -1242,7 +1242,7 @@ static void process_redundant_elements(
         /* At the moment we do not directly remove the eliminated polynomials from
          * the resulting basis. */
 #if 0
-        if (md->nev > 0) {
+        if (bht->nbl > 1) {
             j = 0;
             for (i = 0; i < bs->lml; ++i) {
                 if (ht->ev[bs->hm[bs->lmps[i]][OFFSET]][0] == 0) {
@@ -2757,7 +2757,8 @@ static bs_t *run_f4(
      * computed with exact linear algebra */
     bs_t *gens = NULL;
     if (gmd->laopt == 45) {
-        if (gmd->fc == fc && gmd->trace_level == NO_TRACER && gmd->nev == 0
+        if (gmd->fc == fc && gmd->trace_level == NO_TRACER
+                && standard_ring_layout(gbs->ht)
                 && gmd->mo == 0 && gmd->reduce_gb == 1
                 && (gmd->ff_bits == 16 || gmd->ff_bits == 32)
                 && !gbs->ht->boolean) {
@@ -2874,12 +2875,12 @@ static bs_t *run_f4(
             if (md->zz_max_rd > 0 && rd >= md->zz_max_rd) {
                 done = 1;
             }
-            if (!done && md->trace_level == NO_TRACER && md->nev == 0
+            if (!done && md->trace_level == NO_TRACER && standard_ring_layout(bs->ht)
                     && md->fc == 2 && bs->ht->mo == 0
                     && !bs->ht->boolean) {
                 reduce_tails_by_linear_elements(bs, md, bs->ld - (len_t)md->np);
             }
-            if (!done && md->trace_level == NO_TRACER && md->nev == 0
+            if (!done && md->trace_level == NO_TRACER && standard_ring_layout(bs->ht)
                     && (md->fc & (md->fc - 1)) != 0 && md->zz == 0 && md->ff_bits >= 8
                     && md->ff_bits <= 32 && bs->ht->mo == 0
                     && !bs->ht->boolean) {
@@ -3056,7 +3057,7 @@ static int copy_basis_to_other_order(
     const ht_t * const sht = src->ht;
     ht_t *dht              = dst->ht;
     const len_t nv         = dht->nv;
-    const int to_drl       = dht->ebl == 0;
+    const int to_drl       = dht->nbl == 1;
 
     exp_t *e = (exp_t *)malloc((unsigned long)dht->evl * sizeof(exp_t));
 
@@ -3170,7 +3171,7 @@ static int use_drl_for_elimination(
         const md_t * const md
         )
 {
-    if (md->nev == 0 || md->elim_drl == 0 || md->boolean
+    if (md->nev == 0 || md->bsz != NULL || md->elim_drl == 0 || md->boolean
             || md->use_signatures > 0) {
         return 0;
     }
@@ -3190,6 +3191,7 @@ static md_t *initialize_drl_meta_data(
     memcpy(md, gmd, sizeof(md_t));
 
     md->nev         = 0;
+    md->nbl         = 1;
     md->elim_drl    = 0;
     md->round_deg   = 0;
     md->reduce_gb   = 1;
@@ -3374,6 +3376,7 @@ static bs_t *core_f4_elim_via_drl(
         if (gmd->elim_md == NULL) {
             gmd->elim_md = initialize_drl_meta_data(gmd);
             gmd->elim_md->nev       = gmd->nev;
+            gmd->elim_md->nbl       = gmd->nbl;
             gmd->elim_md->round_deg = 1;
             gmd->elim_md->reduce_gb = gmd->reduce_gb;
         }
@@ -3390,6 +3393,7 @@ static bs_t *core_f4_elim_via_drl(
     } else {
         emd = initialize_drl_meta_data(gmd);
         emd->nev       = gmd->nev;
+        emd->nbl       = gmd->nbl;
         emd->round_deg = 1;
         emd->reduce_gb = gmd->reduce_gb;
         emd->fc        = fc;
@@ -3473,7 +3477,7 @@ bs_t *core_f4(
         return core_f4_elim_via_drl(gbs, gmd, errp, fc);
     }
     if (gmd->fc == 2 && gmd->round_base == 0 && gmd->trace_level == NO_TRACER
-            && gmd->nev == 0 && gmd->mo == 0 && gmd->ff_bits == 8
+            && standard_ring_layout(gbs->ht) && gmd->mo == 0 && gmd->ff_bits == 8
             && !gbs->ht->boolean) {
         /* Over GF(2) the update of the pairs also takes an element as
          * redundant if the lead monomial of an earlier new element divides

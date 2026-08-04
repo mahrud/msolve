@@ -25,6 +25,25 @@
  * hashes in the polynomials resp. rows. moreover, we have sorted each row
  * by pivots / non-pivots. thus we get already an A|B splicing of the
  * initial matrix. this is a first step for receiving a full GBLA matrix. */
+/* A basis element is a constant when it is a unit of the ring, which for
+ * a module element means a unit of component 0: an element of degree 0 in
+ * component c is a unit multiple of the free generator e_c, and a free
+ * generator is an ordinary basis element that the round loop must not
+ * stop at.  Over a quotient a component 0 unit does say the computation
+ * is over, since then the ring itself is zero.  ht->cpos is 0 for a ring
+ * hash table, where this is the plain degree test it has always been. */
+static inline int lead_is_constant(
+        const ht_t * const ht,
+        const hm_t lm,
+        const deg_t deg
+        )
+{
+    if (deg != 0) {
+        return 0;
+    }
+    return ht->cpos == 0 || ht->ev[lm][ht->cpos] == 0;
+}
+
 static void convert_multipliers_to_columns(
         hi_t **hcmp,
         bs_t *sat,
@@ -36,7 +55,7 @@ static void convert_multipliers_to_columns(
 
     hi_t *hcm = *hcmp;
     /* clear ht-ev[0] */
-    memset(ht->ev[0], 0, (uint64_t)ht->nv * sizeof(exp_t));
+    memset(ht->ev[0], 0, (uint64_t)ht->evl * sizeof(exp_t));
 
     /* timings */
     double ct0, ct1, rt0, rt1;
@@ -118,7 +137,7 @@ static void convert_hashes_to_columns_sat(
 
     /* printf("hcm\n");
      * for (int ii=0; ii<j; ++ii) {
-     *     printf("hcm[%d] = %d | idx %u | deg %u |", ii, hcm[ii], hds[hcm[ii]].idx, sht->ev[hcm[ii]][DEG]+sht->ev[hcm[ii]][sht->ebl]);
+     *     printf("hcm[%d] = %d | idx %u | deg %u |", ii, hcm[ii], hds[hcm[ii]].idx, ht_total_degree(sht->ev[hcm[ii]], sht));
      *     for (int jj = 0; jj < sht->evl; ++jj) {
      *         printf("%d ", sht->ev[hcm[ii]][jj]);
      *     }
@@ -248,7 +267,7 @@ static void sba_convert_hashes_to_columns(
 
     /* printf("hcm\n");
      * for (int ii=0; ii<j; ++ii) {
-     *     printf("hcm[%d] = %d | idx %u | deg %u |", ii, hcm[ii], hds[hcm[ii]].idx, sht->ev[hcm[ii]][DEG]+sht->ev[hcm[ii]][sht->ebl]);
+     *     printf("hcm[%d] = %d | idx %u | deg %u |", ii, hcm[ii], hds[hcm[ii]].idx, ht_total_degree(sht->ev[hcm[ii]], sht));
      *     for (int jj = 0; jj < sht->evl; ++jj) {
      *         printf("%d ", sht->ev[hcm[ii]][jj]);
      *     }
@@ -534,7 +553,7 @@ static void sort_columns(
 {
     len_t i;
 
-    if (sht->ebl == 0 && sht->mo == 0 && !sht->boolean && n >= 128
+    if (sht->nbl == 1 && sht->cpos == 0 && sht->mo == 0 && !sht->boolean && n >= 128
             && (nthrds == 1 || n < 8192)) {
         if (sort_columns_by_wide_keys(hcm, n, sht, 1) == 0) {
             return;
@@ -646,7 +665,7 @@ static void convert_hashes_to_columns(
 
     /* printf("hcm\n");
     for (int ii=0; ii<j; ++ii) {
-        printf("hcm[%d] = %d | idx %u | deg %u |", ii, hcm[ii], hds[hcm[ii]].idx, sht->ev[hcm[ii]][DEG]+sht->ev[hcm[ii]][sht->ebl]);
+        printf("hcm[%d] = %d | idx %u | deg %u |", ii, hcm[ii], hds[hcm[ii]].idx, ht_total_degree(sht->ev[hcm[ii]], sht));
         for (int jj = 0; jj < sht->evl; ++jj) {
             printf("%d ", sht->ev[hcm[ii]][jj]);
         }
@@ -854,7 +873,8 @@ next_j:
             terms[nterms] = bs->hm[bld+ctr][j];
             nterms++;
         }
-        if (ht->ev[bs->hm[bld+ctr][OFFSET]][DEG] == 0) {
+        const hm_t lm = bs->hm[bld+ctr][OFFSET];
+        if (lead_is_constant(ht, lm, ht->hd[lm].deg)) {
             bs->constant  = 1;
         }
         /* printf("new element from kernel (%u): length %u | ", bld+ctr, bs->hm[bld+ctr][LENGTH]);
@@ -1067,7 +1087,7 @@ static void convert_sparse_matrix_rows_to_basis_elements(
             rows[i][j] = hcm[rows[i][j]];
         }
         deg_t deg = bht->hd[rows[i][OFFSET]].deg;
-        if (st->nev > 0) {
+        if (bht->nbl > 1) {
             if (st->round_deg && !st->in_final_reduction_step) {
                 /* for elimination orders the tails may have a much
                  * higher degree than the leading term, so the maximal
@@ -1111,7 +1131,9 @@ static void convert_sparse_matrix_rows_to_basis_elements(
         bs->hm[bl+k]      = rows[i];
         bs->hm[bl+k][DEG] = deg;
         /* over the integers only 1 generates the whole ring */
-        if (bht->hd[rows[i][OFFSET]].deg == 0 && (st->zz == 0
+        const hm_t lm = rows[i][OFFSET];
+        if (lead_is_constant(bht, lm, bht->hd[lm].deg)
+                && (st->zz == 0
                     || mpz_cmp_ui(bs->cf_qq[bl+k][0], 1) == 0)) {
             bs->constant  = 1;
         }
@@ -1215,7 +1237,7 @@ static void convert_sparse_matrix_rows_to_basis_elements_use_sht(
         row = rows[i];
         deg = sht->hd[hcm[rows[i][OFFSET]]].deg;
         const len_t len = rows[i][LENGTH]+OFFSET;
-        if (st->nev ==  0) {
+        if (sht->nbl == 1) {
             for (j = OFFSET; j < len; ++j) {
                 row[j]  = hcm[row[j]];
             }
@@ -1251,7 +1273,8 @@ static void convert_sparse_matrix_rows_to_basis_elements_use_sht(
         bs->hm[bl+k]      = rows[i];
         bs->hm[bl+k][DEG] = deg;
         /* over the integers only 1 generates the whole ring */
-        if (deg == 0 && (st->zz == 0
+        if (lead_is_constant(sht, rows[i][OFFSET], deg)
+                && (st->zz == 0
                     || mpz_cmp_ui(bs->cf_qq[bl+k][0], 1) == 0)) {
             bs->constant  = 1;
         }

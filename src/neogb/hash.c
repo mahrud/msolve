@@ -805,6 +805,17 @@ void calculate_divmask(
 }
 
 /* returns zero if a is not divisible by b, else 1 is returned */
+/* A ring monomial divides in every component. A module monomial can
+ * only divide in its own component. */
+static inline int component_divides(
+        const exp_t * const a,
+        const exp_t * const b,
+        const len_t cpos
+        )
+{
+    return cpos == 0 || b[cpos] == 0 || a[cpos] == b[cpos];
+}
+
 static inline hi_t check_monomial_division(
     const hi_t a,
     const hi_t b,
@@ -822,6 +833,10 @@ static inline hi_t check_monomial_division(
 
   const exp_t *const ea = ht->ev[a];
   const exp_t *const eb = ht->ev[b];
+
+  if (!component_divides(ea, eb, ht->cpos)) {
+      return 0;
+  }
 
   /* printf("! no sdm decision !\n"); */
   /* exponent check */
@@ -862,6 +877,9 @@ restart:
             continue;
         }
         const exp_t *const ea = ht->ev[a[j]];
+        if (!component_divides(ea, eb, ht->cpos)) {
+            continue;
+        }
         /* exponent check */
         for (i = 0; i < evl-1; i += 2) {
             if (ea[i] < eb[i] || ea[i+1] < eb[i+1]) {
@@ -908,6 +926,10 @@ start:
     }
     if (i < lml) {
         e = ht->ev[bs->hm[lmps[i]][OFFSET]];
+        if (!component_divides(a, e, ht->cpos)) {
+            i++;
+            goto start;
+        }
         for (j = 0; j < evl; ++j) {
             if (e[j] > a[j]) {
                 i++;
@@ -959,8 +981,7 @@ restart:
     d   = ht->hd + pos;
     memcpy(e, a, (unsigned long)evl * sizeof(exp_t));
     d->sdm  =   generate_short_divmask(e, ht);
-    d->deg  =   e[0];
-    d->deg  +=  ht->ebl > 0 ? e[ht->ebl] : 0;
+    d->deg  =   ht_total_degree(e, ht);
     d->val  =   h;
 
     ht->eld++;
@@ -1027,8 +1048,7 @@ restart:
     d   = ht->hd + pos;
     memcpy(e, a, (unsigned long)evl * sizeof(exp_t));
     d->sdm  =   generate_short_divmask(e, ht);
-    d->deg  =   e[0];
-    d->deg  +=  ht->ebl > 0 ? e[ht->ebl] : 0;
+    d->deg  =   ht_total_degree(e, ht);
     d->val  =   h;
 
     ht->eld++;
@@ -1108,8 +1128,7 @@ static inline len_t add_to_hash_table(
     hd_t *d     = ht->hd + pos;
     memcpy(e, a, (unsigned long)ht->evl * sizeof(exp_t));
     d->sdm  =   generate_short_divmask(e, ht);
-    d->deg  =   e[0];
-    d->deg  +=  ht->ebl > 0 ? e[ht->ebl] : 0;
+    d->deg  =   ht_total_degree(e, ht);
     d->val  =   h;
 
     ht->eld++;
@@ -1207,8 +1226,7 @@ restart:
     d   = ht->hd + pos;
     memcpy(e, a, (unsigned long)evl * sizeof(exp_t));
     d->sdm  =   generate_short_divmask(e, ht);
-    d->deg  =   e[0];
-    d->deg  +=  ht->ebl > 0 ? e[ht->ebl] : 0;
+    d->deg  =   ht_total_degree(e, ht);
     d->val  =   h;
 
     ht->eld++;
@@ -1310,18 +1328,36 @@ static inline int prime_monomials(
     const exp_t * const ea = ht->ev[a];
     const exp_t * const eb = ht->ev[b];
 
-    const len_t evl = ht->evl;
-    const len_t ebl = ht->ebl;
-
-    for (i = 1; i < ebl; ++i) {
-        if (ea[i] != 0 && eb[i] != 0) {
-            return 0;
+    /* walk the variable slots of every block, skipping the degree slots */
+    const len_t nbl         = ht->nbl;
+    const len_t * const bst = ht->bst;
+    for (len_t b = 0; b < nbl; ++b) {
+        const len_t end = bst[b+1];
+        for (i = bst[b]+1; i < end; ++i) {
+            if (ea[i] != 0 && eb[i] != 0) {
+                return 0;
+            }
         }
     }
-    for (i = ebl+1; i < evl; ++i) {
-        if (ea[i] != 0 && eb[i] != 0) {
-            return 0;
-        }
+    /* the component slot counts as an exponent here on purpose: two
+     * module monomials both carry a nonzero component and so are never
+     * reported coprime, which is right since Buchberger's first
+     * criterion is a statement about the ring (see update.c)
+     *
+     * A ring monomial against a module monomial is reported coprime,
+     * which is also right, and it is worth saying why since the two read
+     * so alike.  With lc(g) = lc(f) = 1 and lm(g), lm(f) coprime,
+     *
+     *     S(g e_c, f)  =  (g - lm(g)) f  -  g (f - lm(f) e_c),
+     *
+     * and both halves are standard representations: the first is a ring
+     * multiple of f, and the second is a sum of multiples of g e_d, one
+     * for each component d that f - lm(f) e_c meets.  That second half is
+     * only available because a component 0 element stands for a copy of
+     * itself in *every* component, so restricting which components the
+     * ring acts on would cost the criterion its proof. */
+    if (ht->cpos != 0 && ea[ht->cpos] != 0 && eb[ht->cpos] != 0) {
+        return 0;
     }
     return 1;
 }
@@ -1465,8 +1501,7 @@ static void insert_in_hash_table_parallel(
         hd_t *d       = ht->hd + p;
         memcpy(e, evs[i], (unsigned long)evl * sizeof(exp_t));
         d->sdm  =   generate_short_divmask(e, ht);
-        d->deg  =   e[0];
-        d->deg  +=  ht->ebl > 0 ? e[ht->ebl] : 0;
+        d->deg  =   ht_total_degree(e, ht);
         d->val  =   h;
         hi_t k  = h;
         for (j = 0; ; ++j) {
@@ -1678,9 +1713,11 @@ static inline void check_product_degree(
     const ht_t * const ht
     )
 {
-    if ((uint64_t)ea[0] + eb[0] > EXP_MAX
-            || (uint64_t)ea[ht->ebl] + eb[ht->ebl] > EXP_MAX) {
-        exponent_overflow();
+    for (len_t b = 0; b < ht->nbl; ++b) {
+        const len_t d = ht->bst[b];
+        if ((uint64_t)ea[d] + eb[d] > EXP_MAX) {
+            exponent_overflow();
+        }
     }
 }
 
@@ -1781,8 +1818,7 @@ static inline __attribute__((always_inline)) hi_t insert_multiplied_in_hash_tabl
     }
     hd_t *d = ht->hd + pos;
     d->sdm  =   generate_short_divmask(n, ht);
-    d->deg  =   n[0];
-    d->deg  +=  ht->ebl > 0 ? n[ht->ebl] : 0;
+    d->deg  =   ht_total_degree(n, ht);
     d->val  =   h;
     ht->eld++;
 
@@ -1858,7 +1894,7 @@ static inline void insert_multiplied_poly_in_hash_table(
     /* the exponent vectors are stored in one block */
     const exp_t * const eb  = ev1[0];
     const len_t evl1        = ht1->evl;
-    const deg_t dm          = ea[0] + (ht1->ebl > 0 ? ea[ht1->ebl] : 0);
+    const deg_t dm          = ht_total_degree(ea, ht1);
     for (; l < len; ++l) {
         prefetch_multiplied_terms(h1, b, l, len, hd1, ht2);
         check_product_total(dm, hd1[b[l]].deg, ea,
@@ -1887,7 +1923,7 @@ static void insert_multiplied_poly_in_hash_table_columns(
     /* the exponent vectors are stored in one block */
     const exp_t * const eb  = ht1->ev[0];
     const len_t evl1        = ht1->evl;
-    const deg_t dm          = ea[0] + (ht1->ebl > 0 ? ea[ht1->ebl] : 0);
+    const deg_t dm          = ht_total_degree(ea, ht1);
 
     while (ht2->clsz - ht2->cld < b[LENGTH]) {
         ht2->clsz *= 2;
@@ -1972,8 +2008,7 @@ restart:
         d = ht->hd + ht->eld;
         memcpy(e, n, (unsigned long)evl * sizeof(exp_t));
         d->sdm  =   generate_short_divmask(e, ht);
-        d->deg  =   e[0];
-        d->deg  +=  ht->ebl > 0 ? e[ht->ebl] : 0;
+        d->deg  =   ht_total_degree(e, ht);
         d->val  =   h;
 
         ht->eld++;
@@ -2066,7 +2101,55 @@ static void reset_hash_table(
     st->rht_rtime  +=  rt1 - rt0;
 }
 
-/* computes lcm of a and b from ht1 and inserts it in ht2 */
+/* A quotient generator lives in component 0 and pairs in every component. */
+static inline int pair_components_compatible(const exp_t a, const exp_t b)
+{
+    return a == b || a == 0 || b == 0;
+}
+
+/* Exponent vector of the lcm of two monomials that form a pair. */
+static inline void lcm_exponents(
+        exp_t *etmp,
+        const exp_t * const ea,
+        const exp_t * const eb,
+        const ht_t * const ht
+        )
+{
+    const len_t cpos = ht->cpos;
+    const exp_t comp = cpos == 0 ? 0 : (ea[cpos] != 0 ? ea[cpos] : eb[cpos]);
+    const deg_t * const vwt = ht->vwt;
+
+    for (len_t b = 0; b < ht->nbl; ++b) {
+        const len_t d   = ht->bst[b];
+        const len_t end = ht->bst[b+1];
+        uint64_t degree = 0;
+        if (vwt == NULL) {
+#pragma omp simd reduction(+:degree)
+            for (len_t i = d+1; i < end; ++i) {
+                etmp[i] = ea[i] < eb[i] ? eb[i] : ea[i];
+                degree += etmp[i];
+            }
+        } else {
+            for (len_t i = d+1; i < end; ++i) {
+                etmp[i] = ea[i] < eb[i] ? eb[i] : ea[i];
+                degree += (uint64_t)vwt[i] * etmp[i];
+            }
+        }
+        if (b == 0 && comp != 0) {
+            degree += (uint64_t)ht->cshift[comp];
+        }
+        if (degree > EXP_MAX) {
+            exponent_overflow();
+        }
+        etmp[d] = (exp_t)degree;
+    }
+    if (cpos != 0) {
+        etmp[cpos] = comp;
+    }
+}
+
+/* Inserts the lcm from ht1 into ht2. Different nonzero components give
+ * no pair, reported as the reserved hash table entry 0. */
 static inline hi_t get_lcm(
     const hi_t a,
     const hi_t b,
@@ -2074,35 +2157,14 @@ static inline hi_t get_lcm(
     ht_t *ht2
     )
 {
-    len_t i;
-
-    /* exponents of basis elements, thus from basis hash table */
     const exp_t * const ea = ht1->ev[a];
     const exp_t * const eb = ht1->ev[b];
+    const len_t cpos = ht1->cpos;
+    if (cpos != 0 && !pair_components_compatible(ea[cpos], eb[cpos])) {
+        return 0;
+    }
     exp_t etmp[ht1->evl];
-    const len_t evl = ht1->evl;
-    const len_t ebl = ht1->ebl;
-
-    /* set degree(s), if ebl == 0, i.e. we do not have an elimination block
-     * order then the second for loop is just not executed and the third one
-     * computes correctly the full degree of the lcm. */
-    for (i = 1; i < evl; ++i) {
-        etmp[i]  = ea[i] < eb[i] ? eb[i] : ea[i];
-    }
-    /* reset degree entries */
-    etmp[0]   = 0;
-    etmp[ebl] = 0;
-    for (i = 1; i < ebl; ++i) {
-        etmp[0]  += etmp[i];
-    }
-    for (i = ebl+1; i < evl; ++i) {
-        etmp[ebl] += etmp[i];
-    }
-    /* printf("lcm -> ");
-     * for (int ii = 0; ii < evl; ++ii) {
-     *     printf("%d ", etmp[ii]);
-     * }
-     * printf("\n"); */
+    lcm_exponents(etmp, ea, eb, ht1);
 #if PARALLEL_HASHING
     return check_insert_in_hash_table(etmp, 0, ht2);
 #else
@@ -2130,6 +2192,26 @@ static inline hm_t *poly_to_matrix_row(
 
   return row;
 }
+/* Mask of the variable slots, folded to 64 bits. */
+static inline uint64_t variable_mask(
+        const exp_t * const e,
+        const ht_t * const ht
+        )
+{
+    if (ht->nbl <= 2) {
+        /* exp_variable_mask numbers its bits from the first variable.
+         * The pair and Boolean kernels index them by exponent slot. */
+        const uint64_t m = exp_variable_mask(e, ht->bst[ht->nbl], ht->ebl);
+        return (m << 1) | (m >> 63);
+    }
+    uint64_t mask = 0;
+    for (len_t j = 0; j < ht->ndv; ++j) {
+        const len_t i = ht->dv[j];
+        mask |= (uint64_t)(e[i] != 0) << (i & 63);
+    }
+    return mask;
+}
+
 /* Boolean ring: e is the exponent vector of the product of the
  * squarefree monomials with exponents em and eb having a common
  * variable, using x^2 = x for all variables x */
@@ -2140,27 +2222,7 @@ static inline void boolean_product(
     const ht_t * const ht
     )
 {
-    len_t j;
-    const len_t evl = ht->evl;
-    const len_t ebl = ht->ebl;
-
-    for (j = 0; j < evl; ++j) {
-        e[j] = em[j] | eb[j];
-    }
-    e[0] = 0;
-    for (j = 1; j < ebl; ++j) {
-        e[0] += e[j];
-    }
-    if (ebl > 0) {
-        e[ebl] = 0;
-        for (j = ebl+1; j < evl; ++j) {
-            e[ebl] += e[j];
-        }
-    } else {
-        for (j = 1; j < evl; ++j) {
-            e[0] += e[j];
-        }
-    }
+    lcm_exponents(e, em, eb, ht);
 }
 
 /* data of the terms of a Boolean row, see boolean_multiplied_row() */
@@ -2282,10 +2344,8 @@ static void update_boolean_masks(
     )
 {
     hl_t k;
-    len_t j;
     ht_t *ht        = (ht_t *)cht;
     const len_t evl = ht->evl;
-    const len_t ebl = ht->ebl;
 
     if (evl > 64) {
         return;
@@ -2297,13 +2357,7 @@ static void update_boolean_masks(
     }
     for (k = ht->bvl; k < ht->eld; ++k) {
         const exp_t * const e = ht->ev[0] + (uint64_t)k * evl;
-        uint64_t m  = 0;
-        for (j = 1; j < evl; ++j) {
-            if (j != ebl && e[j] != 0) {
-                m |= (uint64_t)1 << j;
-            }
-        }
-        ht->bvm[k]  = m;
+        ht->bvm[k] = variable_mask(e, ht);
     }
     ht->bvl = ht->eld;
 }
@@ -2338,7 +2392,6 @@ static len_t boolean_multiplied_row(
 {
     len_t i, j, k, m, q;
     const len_t evl = bht->evl;
-    const len_t ebl = bht->ebl;
     const len_t len = poly[LENGTH];
     const exp_t * const evb = bht->ev[0];
     const hd_t * const hdb  = bht->hd;
@@ -2351,13 +2404,17 @@ static len_t boolean_multiplied_row(
     /* mask of the multiplier if bht has variable masks */
     const uint64_t * const bvm  = evl <= 64 ? bht->bvm : NULL;
     uint64_t mm = 0;
-    for (j = 1; j < evl; ++j) {
-        if (j != ebl && em[j] != 0) {
-            tv[nt]  = j;
-            cr[nt]  = bht->rn[j] + bht->rn[(ebl > 0 && j > ebl) ? ebl : 0];
-            nt++;
-            if (bvm != NULL) {
-                mm  |=  (uint64_t)1 << j;
+    for (len_t b = 0; b < bht->nbl; ++b) {
+        const len_t d = bht->bst[b];
+        for (j = d+1; j < bht->bst[b+1]; ++j) {
+            if (em[j] != 0) {
+                const val_t weight = bht->vwt != NULL ? (val_t)bht->vwt[j] : 1;
+                tv[nt] = j;
+                cr[nt] = bht->rn[j] + weight * bht->rn[d];
+                nt++;
+                if (bvm != NULL) {
+                    mm |= (uint64_t)1 << j;
+                }
             }
         }
     }
@@ -2537,13 +2594,15 @@ static void boolean_multiplied_polys_to_matrix_rows(
     len_t i, l;
 
     const len_t evl = bht->evl;
-    const len_t ebl = bht->ebl;
 
     update_boolean_masks(bht);
 
     exp_t vm[evl];
-    for (l = 0; l < evl; ++l) {
-        vm[l] = (l != 0 && l != ebl) ? (exp_t)~(exp_t)0 : 0;
+    memset(vm, 0, (uint64_t)evl * sizeof(exp_t));
+    for (len_t b = 0; b < bht->nbl; ++b) {
+        for (l = bht->bst[b]+1; l < bht->bst[b+1]; ++l) {
+            vm[l] = (exp_t)~(exp_t)0;
+        }
     }
 
     len_t mlen  = 0;
@@ -2892,8 +2951,7 @@ static void insert_missing_multiplied_terms(
                 hd_t *d       = sht->hd + p;
                 memcpy(e, tev + q * evl, (unsigned long)evl * sizeof(exp_t));
                 d->sdm  =   generate_short_divmask(e, sht);
-                d->deg  =   e[0];
-                d->deg  +=  sht->ebl > 0 ? e[sht->ebl] : 0;
+                d->deg  =   ht_total_degree(e, sht);
                 d->val  =   h;
                 hi_t k  = h;
                 for (j = 0; ; ++j) {
@@ -2984,7 +3042,7 @@ static void multiplied_polys_to_matrix_rows(
             const exp_t * const em    = ems + (uint64_t)i * evl;
             const val_t h             = hs[i];
             const len_t len           = poly[LENGTH] + OFFSET;
-            const deg_t dm            = em[0] + (bht->ebl > 0 ? em[bht->ebl] : 0);
+            const deg_t dm            = ht_total_degree(em, bht);
             len_t ctr                 = 0;
             for (l = OFFSET; l < len; ++l) {
                 prefetch_multiplied_terms(h, poly, l, len, hdb, sht);
