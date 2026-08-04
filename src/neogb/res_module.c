@@ -1131,6 +1131,27 @@ fail:
     return 1;
 }
 
+/* Frames and resolutions are graded objects: every degree they report,
+ * and the whole degree by degree schedule the differential runs on, is
+ * meaningless if the input is not homogeneous.  A module Gröbner basis is
+ * not, which is why this guard sits here rather than in
+ * module_gb_from_input.  st->homogeneous is set by
+ * import_module_input_data and already accounts for the component shifts. */
+static int module_input_is_graded(
+        const module_input_t * const mi
+        )
+{
+    if (mi->st->homogeneous && mi->graded) {
+        return 1;
+    }
+    fprintf(ERRSTREAM, "The input is not homogeneous, so it has no graded "
+            "free resolution; check the degree shifts of the ambient free "
+            "module%s.\n", mi->grp->simple
+            ? "" : " and the degrees of the variables");
+
+    return 0;
+}
+
 void free_module_f4_result_data(
         void (*freep) (void *),
         int32_t **blen,
@@ -1315,4 +1336,133 @@ int64_t export_module_f4sat(
     module_input_clear(&mi);
 
     return nterms;
+}
+
+/* --------------------------------------------------------------------- *
+ *  Schreyer frame of a presentation matrix
+ * --------------------------------------------------------------------- */
+
+void free_module_frame_result_data(
+        void (*freep) (void *),
+        int32_t **betti
+        )
+{
+    if (*betti != NULL) {
+        (*freep)(*betti);
+        *betti = NULL;
+    }
+}
+
+int64_t export_module_frame(
+        void *(*mallocp) (size_t),
+        int32_t *nlevels,
+        int32_t *maxdeg,
+        int32_t **betti,
+        const int32_t *lens,
+        const int32_t *exps,
+        const int32_t *comps,
+        const void *cfs,
+        const int32_t *row_degs,
+        const uint32_t field_char,
+        const int32_t mon_order,
+        const res_strat_t * const strat,
+        const res_grading_t * const grading,
+        const int32_t nr_vars,
+        const int32_t nr_rows,
+        const int32_t nr_gens,
+        const int32_t max_level,
+        const int32_t ht_size,
+        const int32_t nr_threads,
+        const int32_t max_nr_pairs,
+        const int32_t la_option,
+        const int32_t info_level
+        )
+{
+    int64_t nelts = 0;
+    module_input_t mi;
+    res_frame_t *f = NULL;
+
+    *nlevels = 0;
+    *maxdeg  = 0;
+    *betti   = NULL;
+
+    /* The frame is read off the lead terms of a *reduced* basis, which are
+     * the minimal generators of the module of lead terms; a non-reduced
+     * basis would carry redundant elements into level 1 and inflate every
+     * level above it. */
+    if (module_gb_from_input(&mi, lens, exps, comps, cfs, row_degs,
+                field_char, mon_order, NULL, strat, 1 /* a resolution follows */,
+                grading, NULL, NULL, NULL, 0, nr_vars, nr_rows,
+                nr_gens, ht_size, nr_threads, max_nr_pairs, la_option,
+                1 /* reduce */, info_level)) {
+        return 0;
+    }
+
+    ht_t *bht = mi.gb->ht;
+
+    if (!module_input_is_graded(&mi)) {
+        module_input_clear(&mi);
+        return 0;
+    }
+
+    f = res_frame_new(mi.grp, mi.st, max_level);
+    if (f == NULL) {
+        fprintf(ERRSTREAM, "Could not set up the Schreyer frame.\n");
+        goto cleanup;
+    }
+
+    if (res_frame_init(f, mi.gb, bht, mi.rowmd)) {
+        goto cleanup;
+    }
+    nelts = res_frame_complete(f);
+    if (nelts < 0 || res_frame_verify(f)) {
+        nelts = 0;
+        goto cleanup;
+    }
+
+    /* Tabulate into plain memory first: mallocp comes without a matching
+     * free, so nothing allocated with it may be abandoned on a failure
+     * path.  The caller only ever sees a table that is already known
+     * good. */
+    const deg_t mxd = res_frame_max_hdeg(f);
+    if (mxd < 0) {
+        fprintf(ERRSTREAM, "A frame has a negative maximum degree.\n");
+        nelts = 0;
+        goto cleanup;
+    }
+    const size_t nrows = (size_t)f->nlv;
+    const size_t ncols = (size_t)mxd + 1;
+    if (ncols > SIZE_MAX / sizeof(int32_t)
+            || nrows > SIZE_MAX / (ncols * sizeof(int32_t))) {
+        fprintf(ERRSTREAM, "The frame rank table is too large to allocate.\n");
+        nelts = 0;
+        goto cleanup;
+    }
+    const size_t tsz = nrows * ncols * sizeof(int32_t);
+    int32_t *tmp = (int32_t *)malloc(tsz);
+    if (tmp == NULL || res_frame_betti(f, tmp, mxd) != nelts) {
+        fprintf(ERRSTREAM, "Frame ranks do not add up to the frame size.\n");
+        free(tmp);
+        nelts = 0;
+        goto cleanup;
+    }
+
+    int32_t *tab = (int32_t *)(*mallocp)(tsz);
+    if (tab == NULL) {
+        free(tmp);
+        nelts = 0;
+        goto cleanup;
+    }
+    memcpy(tab, tmp, tsz);
+    free(tmp);
+
+    *nlevels = (int32_t)f->nlv;
+    *maxdeg  = (int32_t)mxd;
+    *betti   = tab;
+
+cleanup:
+    res_frame_free(&f);
+    module_input_clear(&mi);
+
+    return nelts;
 }

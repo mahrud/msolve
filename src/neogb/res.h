@@ -325,6 +325,61 @@ void free_module_f4_result_data(
         void **bcf
         );
 
+/* --------------------------------------------------------------------- *
+ *  Schreyer frame of a presentation matrix
+ *
+ *  Takes exactly the input of export_module_f4 and returns the ranks of
+ *  the frame instead of the Gröbner basis: betti[i*(*maxdeg+1) + d] is the
+ *  number of level i frame elements of degree d, for 0 <= i < *nlevels and
+ *  0 <= d <= *maxdeg.  Level 0 is the ambient free module, level 1 the
+ *  Gröbner basis of the submodule, and level i+1 the Schreyer syzygies of
+ *  level i, so these are the ranks of a nonminimal free resolution.
+ *
+ *  Degrees are shifted so that the smallest of row_degs is zero, exactly
+ *  as in export_module_f4; the caller can shift them back.
+ *
+ *  max_level truncates the computation after that many levels; pass 0 to
+ *  run to completion.  Note the frame is a *nonminimal* resolution and can
+ *  be longer than nr_vars -- (z, y^2, x^2 y, x^3) in three variables has
+ *  the frame 1,4,6,4,1 -- so nr_vars is not a safe ceiling.  betti is
+ *  allocated with mallocp and
+ *  released by free_module_frame_result_data.  The return value is the
+ *  total number of frame elements, or 0 on failure, in which case nothing
+ *  is allocated.
+ * --------------------------------------------------------------------- */
+
+int64_t export_module_frame(
+        void *(*mallocp) (size_t),
+        /* return values */
+        int32_t *nlevels,
+        int32_t *maxdeg,
+        int32_t **betti,
+        /* input values */
+        const int32_t *lens,
+        const int32_t *exps,
+        const int32_t *comps,
+        const void *cfs,
+        const int32_t *row_degs, /* may be NULL */
+        const uint32_t field_char,
+        const int32_t mon_order,
+        const res_strat_t *strat,     /* NULL means the default  */
+        const res_grading_t *grading, /* NULL means the standard */
+        const int32_t nr_vars,
+        const int32_t nr_rows,
+        const int32_t nr_gens,
+        const int32_t max_level,
+        const int32_t ht_size,
+        const int32_t nr_threads,
+        const int32_t max_nr_pairs,
+        const int32_t la_option,
+        const int32_t info_level
+        );
+
+void free_module_frame_result_data(
+        void (*freep) (void *),
+        int32_t **betti
+        );
+
 #define RES_MTAB_MAXLEN 64  /* slots the inline degshift holds */
 
 #ifdef __cplusplus
