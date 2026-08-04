@@ -103,6 +103,20 @@ res_stop_t res_stop_none(
         void
         );
 
+/* Generators of the defining ideal J of a quotient S/J.  Each relation
+ * acts in every module component.  The generators use the ring's sparse
+ * polynomial layout and must be homogeneous for a graded computation.
+ * Supported by module bases, input syzygies, bounded input resolutions
+ * and saturation. */
+typedef struct res_quot_t res_quot_t;
+struct res_quot_t
+{
+    const int32_t *lens;    /* nr_gens entries                       */
+    const int32_t *exps;    /* nr_vars exponents per term            */
+    const void    *cfs;     /* one int32_t coefficient per term      */
+    int32_t        nr_gens; /* number of generators of J, at least 1 */
+};
+
 /* Grading by a free abelian group with optional cyclic torsion factors.
  * The caller owns these arrays.  NULL selects the standard grading. */
 typedef struct res_grading_t res_grading_t;
@@ -124,6 +138,145 @@ struct res_grading_t
  * grading is the standard one and reports 1. */
 int32_t res_grading_len(
         const res_grading_t * const g
+        );
+
+/* --------------------------------------------------------------------- *
+ *  Gröbner bases of submodules of a free module
+ *
+ *  export_module_f4 is the module counterpart of export_f4 in f4.h: it
+ *  takes a presentation matrix instead of a list of polynomials.  The
+ *  columns of that matrix generate a submodule of R^nr_rows, and the flat
+ *  input arrays extend msolve's usual convention with one component per
+ *  term:
+ *
+ *    lens   nr_gens entries, the number of terms of each column
+ *    exps   nr_vars entries per term, concatenated column by column
+ *    comps  one entry per term, the 1-based row that term sits in
+ *    cfs    one int32_t coefficient per term
+ *
+ *  and, describing the ambient free module,
+ *
+ *    row_degs  the degree of each generator of R^nr_rows, i.e.
+ *              R^nr_rows = (+)_i R(-row_degs[i]); res_grading_len(grading)
+ *              entries per row, concatenated row by row, so nr_rows
+ *              entries under the standard grading.  May be NULL, which is
+ *              read as all zero.  Only differences matter, so the degrees
+ *              are normalized internally by subtracting the degree of the
+ *              row of least heft; export_module_betti reports that shift.
+ *
+ *  stop asks for less than the whole basis; see res_stop_t, of which only
+ *  max_degree means anything here, a plain Gröbner basis computing no
+ *  syzygies to count or rows to project.  The ceiling is stated on the
+ *  caller's scale, i.e. against the row_degs above and not against their
+ *  normalization.  NULL, and a NULL max_degree, ask for everything.
+ *
+ *  The output uses the same layout, with bcomp giving the component of
+ *  each term of the basis.  All four output arrays are allocated with the
+ *  caller supplied mallocp and are released by
+ *  free_module_f4_result_data.  The return value is the total number of
+ *  terms, or 0 on failure. If mallocp fails, the basis count is zero and the caller
+ *  must release any non-NULL output arrays with its deallocator.
+ *
+ *  Under a grading other than the standard one the ring order is the
+ *  *heft* degree reverse lexicographic order: monomials are compared by
+ *  heft . deg first and ties broken reverse lexicographically.  That is a
+ *  term order precisely because res_dgrp_of_grading insists the heft be
+ *  strictly positive on every variable, which is also what makes the
+ *  degree by degree schedules terminate.  With the standard grading the
+ *  heft degree is the total degree and this is msolve's usual DRL.
+ *
+ *  export_module_f4_blocks takes a block description on top of that (see
+ *  order.h), so the ring part of the module order can be a block grevlex
+ *  order with any number of blocks and per variable weights; NULL asks
+ *  for the single block order, which is what export_module_f4 passes.
+ *  Blocks refine the ring order within POT and TOP. If the grading
+ *  and block order both supply weights, they must agree.
+ *
+ *  Pass the ring relations in quot for a basis over S/J, or NULL for S.
+ *  The basis omits ring relations and elements leading in in(J).
+ *
+ *  Restrictions, all reported on stderr rather than assumed:
+ *    - prime field of characteristic 0 < p < 2^31,
+ *    - degree reverse lexicographic order (mon_order 0); blocks refine
+ *      DRL, so a block description does not combine with mon_order 1,
+ *    - strat is checked by res_strat_check: its base is RES_MORD_POT or
+ *      RES_MORD_TOP, and NULL asks for the default.  RES_MORD_SCHREYER
+ *      needs per component base monomials that only the resolution engine
+ *      can supply.
+ *
+ *  The frame, resolution and Betti entry points below keep the single
+ *  block order: their Schreyer lift is only implemented for it.
+ * --------------------------------------------------------------------- */
+
+int64_t export_module_f4_blocks(
+        void *(*mallocp) (size_t),
+        /* return values */
+        int32_t *bld,      /* number of basis elements */
+        int32_t **blen,    /* number of terms of each basis element */
+        int32_t **bexp,    /* nr_vars exponents per term */
+        int32_t **bcomp,   /* 1-based component of each term */
+        void **bcf,        /* one int32_t coefficient per term */
+        /* input values */
+        const int32_t *lens,
+        const int32_t *exps,
+        const int32_t *comps,
+        const void *cfs,
+        const int32_t *row_degs, /* may be NULL */
+        const uint32_t field_char,
+        const int32_t mon_order,
+        const mo_block_t * const blk, /* NULL means one block */
+        const res_strat_t *strat,     /* NULL means the default  */
+        const res_grading_t *grading, /* NULL means the standard */
+        const res_stop_t *stop,       /* NULL means no limits    */
+        const res_quot_t *quot,       /* NULL means S, not S/J   */
+        const int32_t nr_vars,
+        const int32_t nr_rows,
+        const int32_t nr_gens,
+        const int32_t ht_size,
+        const int32_t nr_threads,
+        const int32_t max_nr_pairs,
+        const int32_t la_option,
+        const int32_t reduce_gb,
+        const int32_t info_level
+        );
+
+int64_t export_module_f4(
+        void *(*mallocp) (size_t),
+        /* return values */
+        int32_t *bld,      /* number of basis elements */
+        int32_t **blen,    /* number of terms of each basis element */
+        int32_t **bexp,    /* nr_vars exponents per term */
+        int32_t **bcomp,   /* 1-based component of each term */
+        void **bcf,        /* one int32_t coefficient per term */
+        /* input values */
+        const int32_t *lens,
+        const int32_t *exps,
+        const int32_t *comps,
+        const void *cfs,
+        const int32_t *row_degs, /* may be NULL */
+        const uint32_t field_char,
+        const int32_t mon_order,
+        const res_strat_t *strat,     /* NULL means the default  */
+        const res_grading_t *grading, /* NULL means the standard */
+        const res_stop_t *stop,       /* NULL means no limits    */
+        const res_quot_t *quot,       /* NULL means S, not S/J   */
+        const int32_t nr_vars,
+        const int32_t nr_rows,
+        const int32_t nr_gens,
+        const int32_t ht_size,
+        const int32_t nr_threads,
+        const int32_t max_nr_pairs,
+        const int32_t la_option,
+        const int32_t reduce_gb,
+        const int32_t info_level
+        );
+
+void free_module_f4_result_data(
+        void (*freep) (void *),
+        int32_t **blen,
+        int32_t **bexp,
+        int32_t **bcomp,
+        void **bcf
         );
 
 #define RES_MTAB_MAXLEN 64  /* slots the inline degshift holds */

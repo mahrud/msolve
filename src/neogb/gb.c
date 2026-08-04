@@ -53,6 +53,7 @@
 #include "engine.c"   /* global, shared parts of gb engine */
 #include "sigf4.c"    /* implementation of signature-based f4 */
 #include "f4.c"       /* implemenation of f4 algorithm */
+#include "res_module.c"  /* Groebner bases of submodules of a free module */
 #include "multi.c"    /* applying traces at several primes at once */
 #include "sba.c"      /* implemenation of sba algorithm */
 #include "nf.c"       /* implemenation of normal form algorithm */

@@ -1,0 +1,1106 @@
+/* This file is part of msolve.
+ *
+ * msolve is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * msolve is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with msolve.  If not, see <https://www.gnu.org/licenses/>
+ *
+ * Authors:
+ * Mahrud Sayrafi */
+
+/* Gröbner bases of submodules of a free module.
+ *
+ * The entry point here mirrors export_f4 in f4.c, but takes a presentation
+ * matrix rather than a list of polynomials: the columns of the matrix
+ * generate a submodule of the free module R^nr_rows, and every term
+ * carries the row it sits in.  See res.h for the flat array convention. */
+
+#include "res_internal.h"
+#include "../msolve/streams.h"
+
+/* Like set_exponent_vector in io.c, but for a module monomial: writes the
+ * component into the trailing slot and folds that component's degree
+ * shift into ev[DEG], which is the invariant the rest of the hash table
+ * relies on (see data.h).
+ *
+ * With a block order there is one degree slot per block; the component
+ * shift goes into the first of them, matching get_lcm in hash.c, so that
+ * the module degree is the shifted one in exactly one place and the
+ * remaining blocks carry their plain ring degrees. */
+static inline void set_module_exponent_vector(
+        exp_t *ev,
+        const int32_t *iev,
+        const int32_t *icomp,
+        const int32_t idx,
+        const ht_t *ht
+        )
+{
+    const exp_t comp = (exp_t)icomp[idx];
+
+    set_exponent_vector(ev, iev, idx, ht, NULL);
+    const uint64_t degree = (uint64_t)ev[DEG] + (uint64_t)ht->cshift[comp];
+    if (degree > EXP_MAX) {
+        exponent_overflow();
+    }
+    ev[DEG] = (exp_t)degree;
+    ev[ht->cpos] = comp;
+}
+
+/* Presentations of truncations often come interreduced in TOP. In POT
+ * their leading terms can occur in other columns' tails, and eliminating
+ * them can enlarge the basis and every level of the frame. For linear
+ * entries divisibility is equality, so the monomial indices suffice to
+ * detect this situation before F4. Repeated POT heads alone are common
+ * even when the two frames have the same size. */
+static res_mord_t module_resolution_order(
+        const bs_t *bs,
+        const len_t ngens
+        )
+{
+    const ht_t *ht = bs->ht;
+    if (ht->ncomp == 1 || ngens < 2 || ht->vwt != NULL) {
+        return RES_MORD_POT;
+    }
+    for (len_t i = 1; i <= ht->ncomp; ++i) {
+        if (ht->cshift[i] != 0) {
+            return RES_MORD_POT;
+        }
+    }
+    for (hl_t i = 1; i < ht->eld; ++i) {
+        if (ht->hd[i].deg != 1) {
+            return RES_MORD_POT;
+        }
+    }
+
+    enum { TOP_HEAD = 1, TOP_TAIL = 2, POT_HEAD = 4, POT_TAIL = 8 };
+    uint8_t *seen = calloc(ht->eld, sizeof(uint8_t));
+    if (seen == NULL) {
+        return RES_MORD_POT;
+    }
+    ht_t top = *ht, pot = *ht;
+    top.mord = RES_MORD_TOP;
+    pot.mord = RES_MORD_POT;
+    for (len_t i = 0; i < ngens; ++i) {
+        const hm_t *col = bs->hm[i] + OFFSET;
+        const len_t n = bs->hm[i][LENGTH];
+        hi_t t = col[0], p = col[0];
+        for (len_t j = 1; j < n; ++j) {
+            if (monomial_cmp_mod(col[j], t, &top) > 0) {
+                t = col[j];
+            }
+            if (monomial_cmp_mod(col[j], p, &pot) > 0) {
+                p = col[j];
+            }
+        }
+        if (seen[t] & TOP_HEAD) {
+            free(seen);
+            return RES_MORD_POT;
+        }
+        for (len_t j = 0; j < n; ++j) {
+            const hi_t m = col[j];
+            seen[m] |= (m == t ? TOP_HEAD : TOP_TAIL)
+                     | (m == p ? POT_HEAD : POT_TAIL);
+        }
+    }
+    res_mord_t order = RES_MORD_POT;
+    for (hl_t i = 1; i < ht->eld; ++i) {
+        if ((seen[i] & TOP_HEAD) && (seen[i] & TOP_TAIL)) {
+            order = RES_MORD_POT;
+            break;
+        }
+        if ((seen[i] & POT_HEAD) && (seen[i] & POT_TAIL)) {
+            order = RES_MORD_TOP;
+        }
+    }
+    free(seen);
+    return order;
+}
+
+/* The module counterpart of import_input_data in io.c.  Only the monomial
+ * import differs; coefficients go through the very same helper. */
+static void import_module_input_data(
+        bs_t *bs,
+        md_t *st,
+        const int32_t start,
+        const int32_t stop,
+        const int32_t *lens,
+        const int32_t *exps,
+        const int32_t *comps,
+        const void *vcfs,
+        const int *invalid_gens
+        )
+{
+    int32_t i, j;
+    len_t k;
+    hm_t *hm;
+    len_t ctr = 0;
+
+    ht_t *ht = bs->ht;
+
+    int32_t off       = 0;
+    int32_t init_off  = 0;
+
+    len_t ngens = stop - start;
+
+    for (i = 0; i < start; ++i) {
+        init_off += lens[i];
+    }
+
+    check_enlarge_basis(bs, ngens, st);
+
+    /* import monomials */
+    exp_t *e = ht->ev[0]; /* scratch, as in import_input_data */
+    off = init_off;
+    for (i = start; i < stop; ++i) {
+        if (invalid_gens == NULL || invalid_gens[i] == 0) {
+            while (lens[i] >= ht->esz-ht->eld) {
+                enlarge_hash_table(ht);
+                e = ht->ev[0];
+            }
+            hm = (hm_t *)malloc(((unsigned long)lens[i]+OFFSET) * sizeof(hm_t));
+            bs->hm[ctr] = hm;
+
+            hm[COEFFS]  = ctr;
+            hm[PRELOOP] = (lens[i] % UNROLL);
+            hm[LENGTH]  = lens[i];
+
+            bs->red[ctr] = 0;
+
+            for (j = off; j < off+lens[i]; ++j) {
+                set_module_exponent_vector(e, exps, comps, j, ht);
+                hm[j-off+OFFSET] = insert_in_hash_table(e, ht);
+            }
+            ctr++;
+        }
+        off += lens[i];
+    }
+
+    if (st->mord == RES_MORD_AUTO) {
+        st->mord = ht->mord = module_resolution_order(bs, ctr);
+    }
+
+    /* import coefficients and sort each generator into the module order */
+    ctr = import_input_coefficients(
+            bs, st, start, stop, lens, vcfs, invalid_gens, init_off);
+
+    ngens = ctr;
+
+    /* The degree of a module element is that of its lead term, which
+     * already includes the component shift.  There is no block order to
+     * worry about here, so this is the nev == 0 branch of
+     * import_input_data. */
+    for (i = 0; i < ngens; ++i) {
+        hm = bs->hm[i];
+        bs->hm[i][DEG] = ht->hd[hm[OFFSET]].deg;
+    }
+
+    /* homogeneous means every term of every generator has the same
+     * (shifted) degree; this is what makes the degree by degree strategy
+     * in F4 exact rather than heuristic */
+    st->homogeneous = 1;
+    for (i = 0; i < ngens; ++i) {
+        hm = bs->hm[i];
+        const deg_t deg = ht->hd[hm[OFFSET]].deg;
+        k = hm[LENGTH] + OFFSET;
+        for (j = OFFSET+1; j < (int32_t)k; ++j) {
+            if (deg != ht->hd[hm[j]].deg) {
+                st->homogeneous = 0;
+                goto done;
+            }
+        }
+    }
+done:
+
+    st->ngens      = ngens;
+    st->ngens_input = ngens;
+    bs->ld         = ngens;
+}
+
+/* The allocator has no matching deallocator here. The caller receives
+ * every successful allocation, including a partial result on failure.
+ * A size of zero omits an optional array. */
+static int module_alloc_arrays(
+        void *(*mallocp) (size_t),
+        const size_t count,
+        const size_t * const sizes,
+        void **arrays
+        )
+{
+    for (size_t i = 0; i < count; ++i) {
+        if (sizes[i] == 0) {
+            continue;
+        }
+        arrays[i] = mallocp != NULL ? (*mallocp)(sizes[i]) : NULL;
+        if (arrays[i] == NULL) {
+            fprintf(ERRSTREAM, "Could not allocate module output.\n");
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Exports the basis in the same flat layout as export_data in io.c, with
+ * one extra array giving the component of each term. */
+static int64_t export_module_data(
+        int32_t *bload,
+        int32_t **blen,
+        int32_t **bexp,
+        int32_t **bcomp,
+        void **bcf,
+        void *(*mallocp) (size_t),
+        const bs_t * const bs,
+        const ht_t * const ht,
+        const md_t * const md
+        )
+{
+    len_t i, j, k;
+    hm_t *dt;
+
+    const len_t nv   = ht->nv;
+    const len_t lml  = bs->lml;
+
+    /* the exponent vector slot of each variable, which under a block
+     * order is not simply k+1: the per block degree slots sit in between */
+    const len_t * const evi = ht->dv;
+
+    int64_t nterms = 0;
+    int64_t nelts  = 0;
+
+    /* Component 0 is the ring, so a basis element that carries it is one
+     * of the quotient's own: a Groebner basis of J, which is not part of
+     * the answer and which the caller already has.  The elements whose
+     * lead term lies in in(J) are gone before this point without anything
+     * being done about them here, since a component 0 element divides
+     * them and the redundancy marking in update.c drops exactly what is
+     * divisible by another lead term.  Between them these two replace the
+     * filtering a caller doing the lift by hand has to do afterwards.
+     *
+     * With no quotient there is no component 0 element to find and the
+     * test never fires. */
+#define MODULE_IS_RING_ELEMENT(bi) \
+    (ht->cpos != 0 && bs->hm[bi] != NULL \
+     && ht->ev[bs->hm[bi][OFFSET]][ht->cpos] == 0)
+
+    for (i = 0; i < lml; ++i) {
+        const bl_t bi = bs->lmps[i];
+        if (MODULE_IS_RING_ELEMENT(bi)) {
+            continue;
+        }
+        if (bs->hm[bi] != NULL) {
+            nterms += (int64_t)bs->hm[bi][LENGTH];
+        } else {
+            nterms++; /* one term for the zero element */
+        }
+        nelts++;
+    }
+
+    if (nelts > (int64_t)(pow(2, 31))) {
+        fprintf(ERRSTREAM,
+                "Basis has more than 2^31 elements, cannot store it.\n");
+        return 0;
+    }
+
+    /* Over a quotient the answer can be empty -- the submodule may lie
+     * inside J R^r -- and 0 terms is how every entry point here reports a
+     * failure.  Say it with the one zero element the loop below already
+     * knows how to write, which is the same thing a basis element that
+     * reduced away looks like. */
+    const int empty = nelts == 0;
+    if (empty) {
+        nelts  = 1;
+        nterms = 1;
+    }
+
+    const size_t sizes[4] = {
+        (size_t)nelts * sizeof(int32_t),
+        (size_t)nterms * (size_t)nv * sizeof(int32_t),
+        (size_t)nterms * sizeof(int32_t),
+        (size_t)nterms * sizeof(int32_t)
+    };
+    void *arrays[4] = {NULL};
+    const int alloc_failed = module_alloc_arrays(mallocp, 4, sizes, arrays);
+    int32_t *len  = *blen  = arrays[0];
+    int32_t *exp  = *bexp  = arrays[1];
+    int32_t *comp = *bcomp = arrays[2];
+    int32_t *cf   = *bcf   = arrays[3];
+    if (alloc_failed) {
+        return 0;
+    }
+
+    int64_t cl = 0, ce = 0, cc = 0;
+
+    if (empty) {
+        /* the empty basis of the paragraph above; lml may be zero, in
+         * which case the loop below would write nothing at all */
+        cf[0]   = 0;
+        comp[0] = 0;
+        for (k = 0; k < nv; ++k) {
+            exp[k] = 0;
+        }
+        len[0] = 1;
+        goto done;
+    }
+
+    for (i = 0; i < lml; ++i) {
+        const bl_t bi = bs->lmps[i];
+        if (MODULE_IS_RING_ELEMENT(bi)) {
+            continue;
+        }
+        if (bs->hm[bi] == NULL) {
+            cf[cc]   = 0;
+            comp[cc] = 0;
+            for (k = 0; k < nv; ++k) {
+                exp[ce++] = 0;
+            }
+            cc += 1;
+            len[cl++] = 1;
+            continue;
+        }
+        len[cl] = bs->hm[bi][LENGTH];
+        /* msolve picks the coefficient width from the characteristic in
+         * set_ff_bits, so a small prime lands in cf_8 or cf_16 and only a
+         * large one in cf_32; the exported array is int32_t either way */
+        switch (md->ff_bits) {
+            case 8:
+                for (j = 0; j < len[cl]; ++j) {
+                    cf[cc+j] = (int32_t)bs->cf_8[bs->hm[bi][COEFFS]][j];
+                }
+                break;
+            case 16:
+                for (j = 0; j < len[cl]; ++j) {
+                    cf[cc+j] = (int32_t)bs->cf_16[bs->hm[bi][COEFFS]][j];
+                }
+                break;
+            case 32:
+                for (j = 0; j < len[cl]; ++j) {
+                    cf[cc+j] = (int32_t)bs->cf_32[bs->hm[bi][COEFFS]][j];
+                }
+                break;
+            default:
+                fprintf(ERRSTREAM, "Unsupported coefficient width %d in a "
+                        "module basis.\n", md->ff_bits);
+                return 0;
+        }
+        dt = bs->hm[bi] + OFFSET;
+        for (j = 0; j < len[cl]; ++j) {
+            for (k = 0; k < nv; ++k) {
+                exp[ce++] = (int32_t)ht->ev[dt[j]][evi[k]];
+            }
+            comp[cc+j] = (int32_t)ht->ev[dt[j]][ht->cpos];
+        }
+        cc += len[cl];
+        cl++;
+    }
+
+#undef MODULE_IS_RING_ELEMENT
+
+done:
+    *bload = (int32_t)nelts;
+
+    return nterms;
+}
+
+/* Everything the module entry points have in common: the Gröbner basis,
+ * the grading it was computed under, and the normalized row degrees.  All
+ * of it is owned by the caller and released together by
+ * module_input_clear, which is safe on a partially filled struct. */
+typedef struct module_input_t module_input_t;
+struct module_input_t
+{
+    md_t       *st;
+    bs_t       *gb;
+    res_dgrp_t *grp;
+    int32_t    *rowmd;    /* nr_rows * grp->len, normalized as below   */
+    int32_t     degshift[RES_MTAB_MAXLEN];  /* what was subtracted     */
+    int         graded;   /* every generator is multihomogeneous       */
+    /* The caller's input with the quotient's generators appended at
+     * component 0; NULL when there is no quotient, and released as soon
+     * as the basis has been imported, which is well before core_gba. */
+    int32_t    *mlens;
+    int32_t    *mexps;
+    int32_t    *mcomps;
+    int32_t    *mcfs;
+};
+
+static void module_input_clear(
+        module_input_t *mi
+        )
+{
+    if (mi->gb != NULL) {
+        free_shared_hash_data(mi->gb->ht);
+        free_basis(&mi->gb);
+    }
+    res_dgrp_free(&mi->grp);
+    free(mi->rowmd);
+    free(mi->mlens);
+    free(mi->mexps);
+    free(mi->mcomps);
+    free(mi->mcfs);
+    if (mi->st != NULL) {
+        free_meta_data(&mi->st);
+    }
+    memset(mi, 0, sizeof(module_input_t));
+}
+
+/* The resolution arithmetic uses residues in a prime field below 2^31. */
+static int module_is_prime_field(const uint32_t fc)
+{
+    if (fc < 2 || fc > INT32_MAX) {
+        return 0;
+    }
+    mpz_t p;
+    mpz_init_set_ui(p, fc);
+    const int prime = mpz_probab_prime_p(p, 10);
+    mpz_clear(p);
+    return prime != 0;
+}
+
+/* The heft degree of a raw multidegree.  heft_of never writes through the
+ * view, so handing it a pointer into a const array is sound. */
+static inline deg_t module_row_heft(
+        const res_dgrp_t * const g,
+        const int32_t * const d
+        )
+{
+    res_deg_t a;
+
+    a.e = (int32_t *)d;
+
+    return g->heft_of(g, a);
+}
+
+/* Imported monomials store both the exponents and the shifted heft in exp_t. */
+static int module_term_fits(
+        const res_dgrp_t *grp,
+        const int32_t *exps,
+        int64_t heft
+        )
+{
+    for (len_t i = 0; i < grp->nv; ++i) {
+        if (exps[i] < 0 || exps[i] > EXP_MAX) {
+            return 0;
+        }
+        heft += (int64_t)exps[i] * grp->vhdeg[i];
+        if (heft > EXP_MAX) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* The multidegree of an input monomial plus the degree of its row. */
+static int module_term_multidegree(
+        const res_dgrp_t * const g,
+        int32_t *out,
+        const int32_t * const exps,
+        const int32_t * const rowmd
+        )
+{
+    res_deg_t degree = {out};
+    if (res_deg_from_exponents(g, degree, NULL, exps, rowmd)) {
+        fprintf(ERRSTREAM, "Input term has an exponent or multidegree "
+                "outside the supported range.\n");
+        return 1;
+    }
+    return 0;
+}
+
+/* The multidegree of the row a term sits in.  Component 0 is not a row
+ * but the ring, which is where a quotient's generators live: they are
+ * elements of S and carry no shift, so the zero degree is what the two
+ * callers below want to add.  With no quotient the branch never fires,
+ * every input term carrying a component of its own. */
+static inline const int32_t *module_term_rowmd(
+        const int32_t * const rowmd,
+        const int32_t * const zero,
+        const len_t glen,
+        const int32_t comp
+        )
+{
+    return comp == 0 ? zero : rowmd + (int64_t)(comp-1) * glen;
+}
+
+/* Validate the input, build the grading, normalize the row degrees, build
+ * the meta data, import the presentation matrix and run F4.  Returns 0 on
+ * success, filling *mi; on failure everything allocated is released and
+ * *mi is zeroed, so module_input_clear on it is harmless either way.
+ *
+ * A NULL strategy selects the default order. Normalize row degrees by
+ * subtracting the multidegree of a row of least heft, so the shifts
+ * stored in the hash table are nonnegative. */
+static int module_gb_from_input(
+        module_input_t *mi,
+        const int32_t *lens,
+        const int32_t *exps,
+        const int32_t *comps,
+        const void *cfs,
+        const int32_t *row_degs,
+        const uint32_t field_char,
+        const int32_t mon_order,
+        const mo_block_t * const blk,
+        const res_strat_t * const strat,
+        /* whether a frame and a differential are going to be built on top
+         * of this basis, which res_strat_check asks about because not
+         * every order a Gröbner basis can be computed in carries one */
+        const int for_resolution,
+        const res_grading_t * const grading,
+        const res_stop_t * const stop,
+        const res_quot_t * const quot,
+        const int32_t syz_comp_lo,
+        const int32_t nr_vars,
+        const int32_t nr_rows,
+        const int32_t in_nr_gens,
+        const int32_t ht_size,
+        const int32_t nr_threads,
+        const int32_t max_nr_pairs,
+        const int32_t la_option,
+        const int32_t reduce_gb,
+        const int32_t info_level
+        )
+{
+    int32_t i, j;
+
+    memset(mi, 0, sizeof(module_input_t));
+
+    if (res_strat_check(strat, for_resolution)) {
+        return 1;
+    }
+    const res_strat_t sdef = res_strat_default();
+    const res_strat_t * const sp = strat != NULL ? strat : &sdef;
+
+    if (field_char == 0 || field_char > INT32_MAX
+            || (for_resolution && !module_is_prime_field(field_char))) {
+        fprintf(ERRSTREAM, "Module Groebner bases need a prime field of "
+                "characteristic less than 2^31.\n");
+        return 1;
+    }
+    if (nr_rows < 1 || in_nr_gens < 1 || nr_vars < 1) {
+        fprintf(ERRSTREAM, "Empty module input.\n");
+        return 1;
+    }
+    if ((uint64_t)nr_rows > EXP_MAX) {
+        fprintf(ERRSTREAM, "The module has more components than the "
+                "exponent table can represent.\n");
+        return 1;
+    }
+    if (lens == NULL || exps == NULL || comps == NULL || cfs == NULL) {
+        fprintf(ERRSTREAM, "Missing sparse module input.\n");
+        return 1;
+    }
+    if (mon_order != 0) {
+        fprintf(ERRSTREAM, "Module Groebner bases are only implemented for "
+                "the degree reverse lexicographic order.\n");
+        return 1;
+    }
+    if (quot != NULL && (quot->nr_gens < 1 || quot->lens == NULL
+                || quot->exps == NULL || quot->cfs == NULL)) {
+        fprintf(ERRSTREAM, "The quotient has no generators; pass NULL for a "
+                "polynomial ring.\n");
+        return 1;
+    }
+
+    /* The caller's generators, and then the quotient's.  Everything from
+     * here on runs on the concatenation, which is the whole of what makes
+     * this a quotient computation: J's generators are ordinary input at
+     * component 0, and component 0 is the ring, so one copy of each of
+     * them reduces and pairs in every component (see res_quot_t).  The
+     * relations are appended rather than prepended so that a basis index
+     * below the caller's count still means the generator it always did. */
+    const int32_t nr_gens = quot == NULL
+        ? in_nr_gens : in_nr_gens + quot->nr_gens;
+    if (quot != NULL && nr_gens < in_nr_gens) {
+        fprintf(ERRSTREAM, "Module input has too many generators.\n");
+        return 1;
+    }
+
+    /* --- the grading ------------------------------------------------- */
+
+    res_dgrp_t *grp = res_dgrp_of_grading(grading, nr_vars);
+    if (grp == NULL) {
+        return 1;
+    }
+    mi->grp = grp;
+
+    const len_t glen = grp->len;
+
+    /* Validate all dimensions before anything else is allocated.  The
+     * importer below uses int32_t offsets, while the hash table stores both
+     * individual exponents and shifted heft degrees in exp_t.  Reject values
+     * that would otherwise be silently narrowed to a different monomial. */
+    int64_t nt = 0, ntin = 0;
+    for (i = 0; i < in_nr_gens; ++i) {
+        if (lens[i] < 1) {
+            fprintf(ERRSTREAM, "Generator %d has no terms.\n", i);
+            goto fail;
+        }
+        ntin += lens[i];
+        if (ntin > INT32_MAX) {
+            fprintf(ERRSTREAM, "Module input has too many terms.\n");
+            goto fail;
+        }
+    }
+    nt = ntin;
+
+    /* --- the quotient's generators, appended at component 0 ----------- */
+
+    if (quot != NULL) {
+        int64_t qnt = 0;
+        for (i = 0; i < quot->nr_gens; ++i) {
+            if (quot->lens[i] < 1) {
+                fprintf(ERRSTREAM, "Generator %d of the quotient has no "
+                        "terms.\n", i);
+                goto fail;
+            }
+            qnt += quot->lens[i];
+            if (ntin + qnt > INT32_MAX) {
+                fprintf(ERRSTREAM, "Module input has too many terms.\n");
+                goto fail;
+            }
+        }
+        nt = ntin + qnt;
+
+        mi->mlens  = (int32_t *)malloc(
+                (unsigned long)nr_gens * sizeof(int32_t));
+        mi->mexps  = (int32_t *)malloc(
+                (unsigned long)nt * (unsigned long)nr_vars * sizeof(int32_t));
+        mi->mcomps = (int32_t *)malloc((unsigned long)nt * sizeof(int32_t));
+        mi->mcfs   = (int32_t *)malloc((unsigned long)nt * sizeof(int32_t));
+        if (mi->mlens == NULL || mi->mexps == NULL
+                || mi->mcomps == NULL || mi->mcfs == NULL) {
+            goto fail;
+        }
+
+        memcpy(mi->mlens, lens,
+                (unsigned long)in_nr_gens * sizeof(int32_t));
+        memcpy(mi->mlens + in_nr_gens, quot->lens,
+                (unsigned long)quot->nr_gens * sizeof(int32_t));
+        memcpy(mi->mexps, exps,
+                (unsigned long)ntin * (unsigned long)nr_vars * sizeof(int32_t));
+        memcpy(mi->mexps + ntin * nr_vars, quot->exps,
+                (unsigned long)qnt * (unsigned long)nr_vars * sizeof(int32_t));
+        memcpy(mi->mcomps, comps, (unsigned long)ntin * sizeof(int32_t));
+        /* component 0 is the ring, which is what an element of J is */
+        memset(mi->mcomps + ntin, 0, (unsigned long)qnt * sizeof(int32_t));
+        memcpy(mi->mcfs, cfs, (unsigned long)ntin * sizeof(int32_t));
+        memcpy(mi->mcfs + ntin, quot->cfs,
+                (unsigned long)qnt * sizeof(int32_t));
+
+        lens  = mi->mlens;
+        exps  = mi->mexps;
+        comps = mi->mcomps;
+        cfs   = mi->mcfs;
+    }
+
+    /* --- row degrees, normalized to the row of least heft ------------- */
+
+    int32_t *rowmd = (int32_t *)calloc(
+            (unsigned long)nr_rows * (unsigned long)glen, sizeof(int32_t));
+    if (rowmd == NULL) {
+        goto fail;
+    }
+    mi->rowmd = rowmd;
+
+    if (row_degs != NULL) {
+        int32_t i0  = 0;
+        __int128 hmn = res_heft_dot(grp, row_degs);
+        for (i = 1; i < nr_rows; ++i) {
+            const __int128 h = res_heft_dot(
+                    grp, row_degs + (int64_t)i * glen);
+            if (h < hmn) {
+                hmn = h;
+                i0  = i;
+            }
+        }
+
+        /* Check the relative heft and each free coordinate before narrowing. */
+        const int32_t * const base = row_degs + (int64_t)i0 * glen;
+        for (i = 0; i < nr_rows; ++i) {
+            const int32_t * const rd = row_degs + (int64_t)i * glen;
+            const __int128 shift = res_heft_dot(grp, rd) - hmn;
+            if (shift < 0 || shift > EXP_MAX) {
+                fprintf(ERRSTREAM, "The heft of row %d relative to the lightest row "
+                        "exceeds the exponent range.\n", i);
+                goto fail;
+            }
+            for (j = 0; j < grp->r; ++j) {
+                const int64_t v = (int64_t)rd[j] - (int64_t)base[j];
+                if (v < INT32_MIN || v > INT32_MAX) {
+                    fprintf(ERRSTREAM, "Row %d has a degree too far from the "
+                            "lightest row to normalize against it.\n", i);
+                    goto fail;
+                }
+            }
+        }
+
+        memcpy(mi->degshift, base, (unsigned long)glen * sizeof(int32_t));
+
+        res_deg_t vbase = {mi->degshift};
+        for (i = 0; i < nr_rows; ++i) {
+            res_deg_t d = {rowmd + (int64_t)i * glen};
+            res_deg_t s = {(int32_t *)(row_degs + (int64_t)i * glen)};
+            grp->sub(grp, d, s, vbase);
+        }
+    }
+
+    /* --- every term: bounds, and the multidegree it sits in ----------- */
+
+    const deg_t * const vhdeg = grp->vhdeg;
+
+    /* the ring's degree shift, which is no shift at all; see
+     * module_term_rowmd */
+    const int32_t ringmd[RES_MTAB_MAXLEN] = {0};
+
+    for (j = 0; j < nt; ++j) {
+        if (for_resolution && ((const int32_t *)cfs)[j] % (int32_t)field_char == 0) {
+            fprintf(ERRSTREAM, "Resolution term %d has a zero coefficient in the field.\n", j);
+            goto fail;
+        }
+        /* Component 0 is the ring and is only ever the quotient's own,
+         * which starts at term ntin; the caller's terms have to name a
+         * row of the free module. */
+        if (comps[j] > nr_rows || comps[j] < (j < ntin ? 1 : 0)) {
+            fprintf(ERRSTREAM, "Term %d has component %d, outside the range "
+                    "1 to %d.\n", j, comps[j], nr_rows);
+            goto fail;
+        }
+        const deg_t shift = module_row_heft(grp,
+                module_term_rowmd(rowmd, ringmd, glen, comps[j]));
+        if (!module_term_fits(grp, exps + (int64_t)j * nr_vars, shift)) {
+            fprintf(ERRSTREAM, "Term %d is outside the exponent or shifted degree range.\n", j);
+            goto fail;
+        }
+    }
+
+    /* Multihomogeneity.  With the standard grading this is exactly the
+     * heft homogeneity import_module_input_data goes on to compute, so
+     * nothing changes there; with any other it is strictly stronger, and it
+     * is what every graded output here means.  Checking it on the input
+     * rather than on the basis is the cheap place: the Gröbner basis of a
+     * multihomogeneous module is multihomogeneous. */
+    {
+        int32_t da[RES_MTAB_MAXLEN], db[RES_MTAB_MAXLEN];
+        mi->graded = 1;
+        int64_t off = 0;
+        for (i = 0; i < nr_gens; ++i) {
+            for (j = 0; j < lens[i]; ++j) {
+                const int64_t t = off + j;
+                int32_t * const cur = j == 0 ? da : db;
+                if (module_term_multidegree(grp, cur, exps + t * nr_vars,
+                            module_term_rowmd(rowmd, ringmd, glen, comps[t]))) {
+                    goto fail;
+                }
+                if (j > 0 && memcmp(da, db, (size_t)glen * sizeof(int32_t))) {
+                    mi->graded = 0;
+                }
+            }
+            off += lens[i];
+        }
+    }
+
+    md_t *st = allocate_meta_data();
+    if (st == NULL) {
+        goto fail;
+    }
+    mi->st = st;
+
+    int32_t elim_block_len = 0, nr_nf = 0, reset_ht = 0, use_signatures = 0;
+    int32_t pbm_file = 0, truncate_lifting = 0;
+    int32_t l_mon_order = mon_order, l_nr_vars = nr_vars, l_nr_gens = nr_gens;
+    int32_t l_ht_size = ht_size, l_nr_threads = nr_threads;
+    int32_t l_max_nr_pairs = max_nr_pairs, l_la_option = la_option;
+    int32_t l_reduce_gb = reduce_gb, l_info_level = info_level;
+    uint32_t l_field_char = field_char;
+
+    int *invalid_gens = NULL;
+    int res = validate_input_data(&invalid_gens, cfs, lens, &l_field_char,
+            &l_mon_order, &elim_block_len, &l_nr_vars, &l_nr_gens, &nr_nf,
+            &l_ht_size, &l_nr_threads, &l_max_nr_pairs, &reset_ht,
+            &l_la_option, &use_signatures, &l_reduce_gb, &truncate_lifting,
+            &l_info_level);
+    if (res == -1) {
+        free(invalid_gens);
+        goto fail;
+    }
+    if (check_and_set_meta_data(st, lens, exps, cfs, invalid_gens,
+                l_field_char, l_mon_order, elim_block_len, l_nr_vars,
+                l_nr_gens, nr_nf, l_ht_size, l_nr_threads, l_max_nr_pairs,
+                reset_ht, l_la_option, use_signatures, l_reduce_gb, pbm_file,
+                truncate_lifting, l_info_level)) {
+        free(invalid_gens);
+        goto fail;
+    }
+
+    /* A general block order replaces the single block default.  cmp_blocks
+     * reads only the slots below ht->cpos, so the module order keeps the
+     * component key it always had and only its ring part changes. */
+    if (set_monomial_block_order(st, blk)) {
+        free(invalid_gens);
+        goto fail;
+    }
+
+    /* The pair schedule uses the sum of the block degrees.  A ceiling
+     * expressed as a grading heft is valid on that schedule only if the
+     * order and grading assign the same weight to every variable. */
+    if (stop != NULL && stop->max_degree != NULL && st->bwt != NULL) {
+        for (i = 0; i < nr_vars; ++i) {
+            if (st->bwt[i] != vhdeg[i]) {
+                fprintf(ERRSTREAM, "A degree limit requires the block "
+                        "weights to match the grading heft.\n");
+                free(invalid_gens);
+                goto fail;
+            }
+        }
+    }
+
+    /* this is what makes the hash table a module one; it has to happen
+     * before initialize_basis, which is where the table is built */
+    st->ncomp = nr_rows;
+    st->mord  = sp->base;
+    st->mpos  = sp->pos;
+
+    bs_t *bs  = initialize_basis(st, NULL);
+    ht_t *bht = bs->ht;
+
+    /* Variable weights, which a weighted block order may already have
+     * put here; see res_install_weights. */
+    if (res_install_weights(bht, grp)) {
+        free(invalid_gens);
+        free_shared_hash_data(bht);
+        free_basis(&bs);
+        goto fail;
+    }
+
+    /* Degree shifts of the ambient free module, as heft degrees, which is
+     * what ev[DEG] carries.  They are normalized to start at zero because
+     * msolve stores these shifts as exponents; a global shift of all row
+     * degrees changes neither the module nor its Gröbner basis, only the
+     * absolute degrees, which the caller puts back from degshift.
+     *
+     * An ungraded order puts them in dshift instead, where they reach the
+     * degree hd[].deg caches and so the S-pair schedule, but not ev[DEG]
+     * and so not a single comparison; see ungraded_order in res.h. */
+    deg_t *shift = bht->cshift;
+    if (sp->ungraded_order) {
+        bht->dshift = (deg_t *)calloc(
+                (unsigned long)nr_rows + 1, sizeof(deg_t));
+        if (bht->dshift == NULL) {
+            free(invalid_gens);
+            free_shared_hash_data(bht);
+            free_basis(&bs);
+            goto fail;
+        }
+        shift = bht->dshift;
+    }
+    for (i = 0; i < nr_rows; ++i) {
+        shift[i+1] = module_row_heft(grp, rowmd + (int64_t)i * glen);
+    }
+
+    import_module_input_data(bs, st, 0, st->ngens_input,
+            lens, exps, comps, cfs, invalid_gens);
+
+    /* The concatenation has done its job; nothing below reads the input
+     * arrays again, and on a quotient over a large module this is the
+     * biggest single allocation the import makes. */
+    free(mi->mlens);  mi->mlens  = NULL;
+    free(mi->mexps);  mi->mexps  = NULL;
+    free(mi->mcomps); mi->mcomps = NULL;
+    free(mi->mcfs);   mi->mcfs   = NULL;
+    lens = exps = comps = NULL;
+    cfs  = NULL;
+
+    print_initial_statistics(VERBSTREAM, st);
+
+    calculate_divmask(bht);
+
+    sort_r(bs->hm, (unsigned long)bs->ld, sizeof(hm_t *),
+            initial_input_cmp, bht);
+    normalize_initial_basis(bs, st->fc);
+
+    /* A degree ceiling.  The caller's multidegree is on the caller's own
+     * scale and the computation runs on the normalized one, so subtract
+     * what the rows were shifted by; and the schedule is by heft, so the
+     * ceiling that reaches the round loop is a heft degree.  See
+     * res_stop_t for why the coarsening is the safe direction.
+     *
+     * A ceiling at or below the shift leaves the round loop nothing it
+     * could ever select.  That is refused rather than answered with the
+     * input generators, because the only way to ask for it is to have the
+     * scale wrong -- forgetting the degree shift, or handing over a heft
+     * where a multidegree was wanted.
+     *
+     * And a ceiling only says what it appears to say about a *homogeneous*
+     * computation.  For inhomogeneous input the degree the round loop
+     * schedules by is a sugar degree that can fall -- which is what
+     * md->min_deg_in_first_deg_fall is there to notice -- so "complete
+     * through degree d" is not a true statement about the result.  Refused,
+     * rather than silently meaning something else. */
+    if (stop != NULL && stop->max_degree != NULL) {
+        const __int128 h = res_heft_dot(grp, stop->max_degree)
+            - res_heft_dot(grp, mi->degshift);
+        if (!st->homogeneous) {
+            fprintf(ERRSTREAM, "A degree limit needs homogeneous input: the "
+                    "degree an inhomogeneous computation schedules by is a "
+                    "sugar degree and can fall, so a ceiling on it does not "
+                    "mean the basis is complete through that degree.\n");
+            free(invalid_gens);
+            free_shared_hash_data(bht);
+            free_basis(&bs);
+            goto fail;
+        }
+        if (h <= 0) {
+            fprintf(ERRSTREAM, "The degree limit is at or below the degree "
+                    "of the lightest generator of the ambient free module, "
+                    "so no S-pair could be selected.\n");
+            free(invalid_gens);
+            free_shared_hash_data(bht);
+            free_basis(&bs);
+            goto fail;
+        }
+        st->max_gb_degree = (deg_t)(h > (int64_t)INT32_MAX ? INT32_MAX : h);
+    }
+
+    int32_t err = 0;
+    bs_t *gb = core_gba(bs, st, &err, (len_t)field_char);
+
+    free(invalid_gens);
+
+    if (gb == NULL || err > 0) {
+        fprintf(ERRSTREAM, "Module Groebner basis computation failed.\n");
+        mi->gb = gb;
+        goto fail;
+    }
+
+    mi->gb = gb;
+
+    return 0;
+
+fail:
+    module_input_clear(mi);
+
+    return 1;
+}
+
+void free_module_f4_result_data(
+        void (*freep) (void *),
+        int32_t **blen,
+        int32_t **bexp,
+        int32_t **bcomp,
+        void **bcf
+        )
+{
+    if (*blen != NULL) {
+        (*freep)(*blen);
+        *blen = NULL;
+    }
+    if (*bexp != NULL) {
+        (*freep)(*bexp);
+        *bexp = NULL;
+    }
+    if (*bcomp != NULL) {
+        (*freep)(*bcomp);
+        *bcomp = NULL;
+    }
+    if (*bcf != NULL) {
+        (*freep)(*bcf);
+        *bcf = NULL;
+    }
+}
+
+int64_t export_module_f4_blocks(
+        void *(*mallocp) (size_t),
+        int32_t *bld,
+        int32_t **blen,
+        int32_t **bexp,
+        int32_t **bcomp,
+        void **bcf,
+        const int32_t *lens,
+        const int32_t *exps,
+        const int32_t *comps,
+        const void *cfs,
+        const int32_t *row_degs,
+        const uint32_t field_char,
+        const int32_t mon_order,
+        const mo_block_t * const blk,
+        const res_strat_t * const strat,
+        const res_grading_t * const grading,
+        const res_stop_t * const stop,
+        const res_quot_t * const quot,
+        const int32_t nr_vars,
+        const int32_t nr_rows,
+        const int32_t nr_gens,
+        const int32_t ht_size,
+        const int32_t nr_threads,
+        const int32_t max_nr_pairs,
+        const int32_t la_option,
+        const int32_t reduce_gb,
+        const int32_t info_level
+        )
+{
+    int64_t nterms = 0;
+    module_input_t mi;
+
+    *bld   = 0;
+    *blen  = NULL;
+    *bexp  = NULL;
+    *bcomp = NULL;
+    *bcf   = NULL;
+
+    if (module_gb_from_input(&mi, lens, exps, comps, cfs, row_degs,
+                field_char, mon_order, blk, strat, 0 /* no resolution follows */,
+                grading, stop, quot, 0, nr_vars, nr_rows,
+                nr_gens, ht_size, nr_threads, max_nr_pairs, la_option,
+                reduce_gb, info_level)) {
+        return 0;
+    }
+
+    nterms = export_module_data(
+            bld, blen, bexp, bcomp, bcf, mallocp, mi.gb, mi.gb->ht, mi.st);
+
+    module_input_clear(&mi);
+
+    return nterms;
+}
+
+/* The single block order is the general one with no block description. */
+int64_t export_module_f4(
+        void *(*mallocp) (size_t),
+        int32_t *bld,
+        int32_t **blen,
+        int32_t **bexp,
+        int32_t **bcomp,
+        void **bcf,
+        const int32_t *lens,
+        const int32_t *exps,
+        const int32_t *comps,
+        const void *cfs,
+        const int32_t *row_degs,
+        const uint32_t field_char,
+        const int32_t mon_order,
+        const res_strat_t * const strat,
+        const res_grading_t * const grading,
+        const res_stop_t * const stop,
+        const res_quot_t * const quot,
+        const int32_t nr_vars,
+        const int32_t nr_rows,
+        const int32_t nr_gens,
+        const int32_t ht_size,
+        const int32_t nr_threads,
+        const int32_t max_nr_pairs,
+        const int32_t la_option,
+        const int32_t reduce_gb,
+        const int32_t info_level
+        )
+{
+    return export_module_f4_blocks(mallocp, bld, blen, bexp, bcomp, bcf,
+            lens, exps, comps, cfs, row_degs, field_char, mon_order, NULL,
+            strat, grading, stop, quot, nr_vars, nr_rows, nr_gens, ht_size,
+            nr_threads, max_nr_pairs, la_option, reduce_gb, info_level);
+}

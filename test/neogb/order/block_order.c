@@ -31,6 +31,7 @@
 #include "../../../src/neogb/f4.h"
 #include "../../../src/neogb/io.h"
 #include "../../../src/neogb/meta_data.h"
+#include "../../../src/neogb/res.h"
 #include "../../../src/msolve/streams.h"
 
 static int blk_st_fail;
@@ -593,6 +594,250 @@ static void blk_test_same_ideal(
 }
 
 /* --------------------------------------------------------------------- *
+ *  Block orders on a free module
+ * --------------------------------------------------------------------- */
+
+/* A rank one free module is the ring itself, so a module Groebner basis
+ * over R^1 has to agree term for term with the ideal Groebner basis of
+ * the same generators -- in whatever block order both are computed in.
+ * That makes export_f4_blocks an exact oracle for the whole module path
+ * under blocks: the import with components, cmp_blocks reading a module
+ * exponent vector, get_lcm, and the export. */
+static void blk_test_module_rank_one(
+        const int32_t module_order,
+        const char *order_name
+        )
+{
+    static const int32_t b1[1]    = {4};
+    static const int32_t b13[2]   = {1, 3};
+    static const int32_t b22[2]   = {2, 2};
+    static const int32_t b112[3]  = {1, 1, 2};
+    static const int32_t b1111[4] = {1, 1, 1, 1};
+    static const int32_t w1234[4] = {1, 2, 3, 4};
+
+    const mo_block_t blks[] = {
+        {1, b1,    NULL},
+        {2, b13,   NULL},
+        {2, b22,   NULL},
+        {3, b112,  NULL},
+        {4, b1111, NULL},
+        {1, b1,    w1234},
+        {2, b22,   w1234}
+    };
+    const int nblks = (int)(sizeof(blks) / sizeof(blks[0]));
+
+    /* every term of every generator sits in the single component */
+    int32_t comps[14];
+    for (int i = 0; i < 14; ++i) {
+        comps[i] = 1;
+    }
+
+    const res_strat_t strat = res_strat_of_order(module_order);
+
+    for (int i = 0; i < nblks; ++i) {
+        blk_gb_t ideal;
+        blk_run(&ideal, cyc_lens, cyc_exps, cyc_cfs, 4, 4, 0, &blks[i]);
+
+        int32_t mbld = 0, *mblen = NULL, *mbexp = NULL, *mbcomp = NULL;
+        void *mbcf = NULL;
+        const int64_t mterms = export_module_f4_blocks(malloc,
+                &mbld, &mblen, &mbexp, &mbcomp, &mbcf,
+                cyc_lens, cyc_exps, comps, cyc_cfs, NULL /* row degrees */,
+                BLK_FC, 0 /* drl */, &blks[i], &strat, NULL /* grading */, NULL /* stop */,
+                NULL /* quot */,
+                4 /* nvars */, 1 /* nrows */, 4 /* ngens */,
+                12 /* ht size */, 1 /* threads */, 0 /* max pairs */,
+                2 /* la */, 1 /* reduce */, 0 /* info */);
+
+        blk_gb_t module;
+        module.bld    = mbld;
+        module.blen   = mblen;
+        module.bexp   = mbexp;
+        module.bcf    = (int32_t *)mbcf;
+        module.nterms = mterms;
+
+        char msg[128];
+        snprintf(msg, sizeof(msg),
+                "rank one %s module basis equals the ideal basis, block order %d",
+                order_name, i);
+        BLK_CHECK(blk_identical(&ideal, &module, 4), msg);
+
+        /* a rank one module has only the one component */
+        int ok_comp = mterms > 0;
+        for (int64_t t = 0; t < mterms; ++t) {
+            if (mbcomp[t] != 1) {
+                ok_comp = 0;
+                break;
+            }
+        }
+        BLK_CHECK(ok_comp, "every term of a rank one basis is in component 1");
+
+        free(mbcomp);
+        blk_free(&module);
+        blk_free(&ideal);
+    }
+}
+
+/* The block description has to actually reach the module order, not just
+ * be accepted and dropped.  Under an elimination block the leading terms
+ * of a rank two module basis differ from the plain grevlex ones, so a
+ * block description that went nowhere shows up as equality here. */
+static void blk_test_module_blocks_take_effect(
+        void
+        )
+{
+    /* over R^2:  (x0^2 + x2*x3) e1 + x1 e2,  (x1^2) e1 + (x0*x3) e2,
+     *            (x3^2) e1 + (x0*x1) e2 */
+    const int32_t lens[3] = {3, 2, 2};
+    const int32_t exps[7 * 4] = {
+        2,0,0,0,  0,0,1,1,  0,1,0,0,
+        0,2,0,0,  1,0,0,1,
+        0,0,0,2,  1,1,0,0
+    };
+    const int32_t comps[7] = {1, 1, 2, 1, 2, 1, 2};
+    const int32_t cfs[7] = {1, 1, 1, 1, 1, 1, 1};
+
+    static const int32_t b1[1]  = {4};
+    static const int32_t b22[2] = {2, 2};
+    const mo_block_t one   = {1, b1,  NULL};
+    const mo_block_t two   = {2, b22, NULL};
+
+    const res_strat_t strat = res_strat_of_order(RES_MORD_TOP);
+
+    int32_t bld[2] = {0, 0}, *blen[2] = {NULL, NULL};
+    int32_t *bexp[2] = {NULL, NULL}, *bcomp[2] = {NULL, NULL};
+    void *bcf[2] = {NULL, NULL};
+    int64_t nterms[2] = {0, 0};
+
+    const mo_block_t *which[2] = {&one, &two};
+    for (int i = 0; i < 2; ++i) {
+        nterms[i] = export_module_f4_blocks(malloc,
+                &bld[i], &blen[i], &bexp[i], &bcomp[i], &bcf[i],
+                lens, exps, comps, cfs, NULL,
+                BLK_FC, 0, which[i], &strat, NULL, NULL /* stop */,
+                NULL /* quot */,
+                4, 2 /* nrows */, 3, 12, 1, 0, 2, 1, 0);
+    }
+
+    BLK_CHECK(nterms[0] > 0 && nterms[1] > 0,
+            "both module bases were computed");
+
+    const int same = nterms[0] == nterms[1] && bld[0] == bld[1]
+        && bld[0] > 0
+        && memcmp(blen[0], blen[1], (size_t)bld[0] * sizeof(int32_t)) == 0
+        && memcmp(bexp[0], bexp[1],
+                (size_t)nterms[0] * 4 * sizeof(int32_t)) == 0;
+    BLK_CHECK(!same,
+            "an elimination block changes the module basis it is passed to");
+
+    for (int i = 0; i < 2; ++i) {
+        free(blen[i]);
+        free(bexp[i]);
+        free(bcomp[i]);
+        free(bcf[i]);
+    }
+}
+
+/* ht->vwt is one array with one meaning, so order weights and grading
+ * weights are the same statement.  Passing both has to be an error when
+ * they disagree and fine when they agree. */
+static void blk_test_module_weight_conflict(
+        void
+        )
+{
+    const int32_t lens[2] = {2, 2};
+    const int32_t exps[4 * 4] = {
+        2,0,0,0,  0,0,1,1,
+        0,2,0,0,  1,0,0,1
+    };
+    const int32_t comps[4] = {1, 1, 1, 1};
+    const int32_t cfs[4] = {1, 1, 1, 1};
+
+    static const int32_t b1[1]     = {4};
+    static const int32_t w1234[4]  = {1, 2, 3, 4};
+    static const int32_t w1235[4]  = {1, 2, 3, 5};
+    const mo_block_t blk = {1, b1, w1234};
+
+    /* the same weights spelled as a grading, and a different one */
+    const res_grading_t agree    = {1, 0, NULL, w1234, NULL};
+    const res_grading_t disagree = {1, 0, NULL, w1235, NULL};
+
+    const struct {
+        const res_grading_t *grading;
+        int want_ok;
+        const char *what;
+    } cases[] = {
+        {&agree,    1, "matching order and grading weights are accepted"},
+        {&disagree, 0, "conflicting order and grading weights are rejected"}
+    };
+
+    for (int i = 0; i < 2; ++i) {
+        int32_t bld = 0, *blen = NULL, *bexp = NULL, *bcomp = NULL;
+        void *bcf = NULL;
+        const int64_t nterms = export_module_f4_blocks(malloc,
+                &bld, &blen, &bexp, &bcomp, &bcf,
+                lens, exps, comps, cfs, NULL,
+                BLK_FC, 0, &blk, NULL /* default strategy */,
+                cases[i].grading, NULL /* stop */, NULL /* quot */,
+                4, 1, 2, 12, 1, 0, 2, 1, 0);
+
+        BLK_CHECK((nterms > 0) == cases[i].want_ok, cases[i].what);
+
+        free(blen);
+        free(bexp);
+        free(bcomp);
+        free(bcf);
+    }
+}
+
+static void blk_test_module_weighted_degree_limit(
+        void
+        )
+{
+    const int32_t lens[] = {2, 1};
+    const int32_t exps[] = {2,0,  0,2,  1,1};
+    const int32_t comps[] = {1, 1, 1};
+    const int32_t cfs[] = {1, 1, 1};
+    const int32_t sizes[] = {2};
+    const int32_t weights[] = {2, 2};
+    const int32_t standard_limit = 3, weighted_limit = 6;
+    const mo_block_t blk = {1, sizes, weights};
+    const res_grading_t grading = {1, 0, NULL, weights, NULL};
+    res_stop_t stop = res_stop_none();
+    int32_t bld = 0, *blen = NULL, *bexp = NULL, *bcomp = NULL;
+    void *bcf = NULL;
+
+    stop.max_degree = &standard_limit;
+    const int64_t rejected = export_module_f4_blocks(malloc,
+            &bld, &blen, &bexp, &bcomp, &bcf, lens, exps, comps, cfs, NULL,
+            BLK_FC, 0, &blk, NULL, NULL, &stop, NULL,
+            2, 1, 2, 12, 1, 0, 2, 1, 0);
+    BLK_CHECK(rejected == 0 && bld == 0,
+            "a standard degree limit cannot truncate a weighted schedule");
+    free(blen);
+    free(bexp);
+    free(bcomp);
+    free(bcf);
+
+    stop.max_degree = &weighted_limit;
+    const int64_t nterms = export_module_f4_blocks(malloc,
+            &bld, &blen, &bexp, &bcomp, &bcf, lens, exps, comps, cfs, NULL,
+            BLK_FC, 0, &blk, NULL, &grading, &stop, NULL,
+            2, 1, 2, 12, 1, 0, 2, 1, 0);
+    int found_y3 = 0;
+    for (int64_t i = 0; i < nterms; ++i) {
+        if (bexp[2*i] == 0 && bexp[2*i+1] == 3) {
+            found_y3 = 1;
+        }
+    }
+    BLK_CHECK(found_y3, "the compatible weighted degree limit includes y^3");
+    free(blen);
+    free(bexp);
+    free(bcomp);
+    free(bcf);
+}
+
+/* --------------------------------------------------------------------- *
  *  Validation
  * --------------------------------------------------------------------- */
 
@@ -694,6 +939,11 @@ int main(void)
     blk_test_term_order();
     blk_test_leading_ideals();
     blk_test_same_ideal();
+    blk_test_module_rank_one(RES_MORD_POT, "POT");
+    blk_test_module_rank_one(RES_MORD_TOP, "TOP");
+    blk_test_module_blocks_take_effect();
+    blk_test_module_weight_conflict();
+    blk_test_module_weighted_degree_limit();
     blk_test_rejects_bad_input();
 
     if (verbose > 0) {
