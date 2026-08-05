@@ -38,6 +38,25 @@ extern int res_test_failures;
     }                                                                 \
 } while (0)
 
+void res_check_graded_betti(
+        const char *what,
+        const res_grading_t * const grading,
+        const int32_t *lens,
+        const int32_t *exps,
+        const int32_t *comps,
+        const int32_t *cfs,
+        const int32_t *row_degs,
+        const int32_t nv,
+        const int32_t nrows,
+        const int32_t ngens,
+        const int32_t *ref,
+        const int32_t *href,
+        const int32_t rpdim,
+        const int32_t rreg,
+        const int32_t rdim,
+        const int64_t rdeg
+        );
+
 typedef struct res_res_t res_res_t;
 struct res_res_t
 {

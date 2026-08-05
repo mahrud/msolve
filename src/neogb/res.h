@@ -593,7 +593,164 @@ int64_t export_module_input_resolution(
         const int32_t info_level
         );
 
+/* --------------------------------------------------------------------- *
+ *  Minimal Betti numbers and Hilbert information
+ *
+ *  Takes exactly the input of export_module_f4 and reports invariants of
+ *  the module it presents, that is of R^nr_rows modulo the submodule the
+ *  columns generate.  With minimal != 0 or when pdim or reg is requested,
+ *  the ranks of the scalar parts of the differential determine the table.
+ *  With verification disabled the differential can be skipped if adjacent
+ *  frame levels have disjoint multidegrees or if the full Hilbert numerator
+ *  certifies a singly graded complete intersection. A one-shot query
+ *  can also use verified symmetries of the ideal to compute scalar
+ *  ranks in representative weights only. With minimal == 0 and both
+ *  pdim and reg omitted, the tables and Hilbert invariants need only
+ *  the Gröbner basis and frame. Squarefree quadratic initial ideals
+ *  admit a direct count of the frame ranks in the standard grading.
+ *
+ *    betti     (*nlevels)*(*maxdeg+1) entries, the number of generators of
+ *              the minimal resolution at level i in degree d at index
+ *              i*(*maxdeg+1) + d.  With minimal == 0 these are the frame
+ *              ranks instead, which bound the minimal ones from above.
+ *              Level 0 is R^nr_rows, so an ideal starts with a single 1.
+ *    hilbnum   *maxdeg+1 coefficients of the numerator of the Hilbert
+ *              series with denominator product_j (1-t^w_j), where w_j is
+ *              the heft of variable j, low degree first; Macaulay2
+ *              calls this poincare.  It is the alternating sum of either
+ *              table and so costs nothing beyond the frame, but it needs
+ *              a complete resolution: max_level must not truncate.
+ *    pdim      projective dimension, the largest level with a generator
+ *    reg       Castelnuovo-Mumford regularity, the largest d - i
+ *    dimension Krull dimension of the module, nr_vars minus the order of
+ *              vanishing of the numerator at t = 1
+ *    degree    degree (multiplicity), the numerator divided by that many
+ *              factors of (1-t) and evaluated at 1
+ *
+ *  betti and hilbnum are arrays indexed by degree, so they have to start
+ *  at zero: their degrees are shifted so that the smallest of row_degs is
+ *  zero, exactly as everywhere else here, and degshift reports the shift
+ *  that was applied.  The caller's own degrees are betti's plus degshift,
+ *  and its own numerator is hilbnum times t^degshift.  The four scalars
+ *  are under no such constraint and are reported in the caller's own
+ *  degrees: reg has degshift already added, and pdim, dimension and degree
+ *  do not depend on it at all.  The zero module reports dimension -1,
+ *  degree 0 and pdim = reg = -1.
+ *
+ *  All of that is in terms of the single *heft* degree, and it stays
+ *  correct under any grading -- a heft class is a disjoint union of
+ *  multidegree classes.  The finer table lives in mtab, below, which is
+ *  computed only when one is supplied.  dimension and degree in particular
+ *  need no generalization: they are read off the heft numerator, and
+ *  because dividing by (1 - t^w) contributes exactly one zero at t = 1 per
+ *  variable whatever the weight w, the same "write K = (1-t)^c G, then
+ *  dim = nv - c and degree = G(1)" recovers what Macaulay2 reports for
+ *  weighted and multigraded rings alike.
+ *
+ *  max_level truncates the reported table at that level.  The frame is
+ *  still built one level further, since beta at level i reads the rank of
+ *  d_{i+1}, so the top row of a truncated table is exact rather than an
+ *  upper bound.  pdim, reg, dimension, degree and hilbnum are refused on a
+ *  truncated table: they are invariants of the whole module and there is
+ *  no level past which the frame is known to be empty -- it is a
+ *  nonminimal resolution and really can run past nr_vars.
+ *
+ *  Every return value except nlevels and maxdeg may be NULL and is then
+ *  not computed. Requesting a degshift or reg outside int32_t fails.
+ *  betti and hilbnum are allocated with mallocp and are
+ *  released by free_module_betti_result_data.  The return value is the
+ *  number of frame elements built, which for a truncated table counts the
+ *  extra level too, or 0 on failure. If mallocp fails, nlevels and maxdeg
+ *  are zero and the caller must release any non-NULL output arrays with
+ *  its deallocator.
+ * --------------------------------------------------------------------- */
+
+/* The multigraded half of export_module_betti: the same Betti numbers and
+ * the same Hilbert numerator, indexed by the multidegrees that actually
+ * occur rather than by a single heft degree.  Macaulay2 has no
+ * minimalBetti for a multigraded module, so this is the novel output.
+ *
+ *   dlen      int32 slots per multidegree, res_grading_len(grading)
+ *   ndegs     number of distinct multidegrees occurring anywhere in the
+ *             resolution, so a bucket u runs over 0 <= u < ndegs
+ *   degs      ndegs * dlen, the multidegrees themselves, in the grading
+ *             group's own order, free part first then torsion residues
+ *   heft      ndegs, the heft degree of each bucket, i.e. the column of
+ *             the heft indexed table each bucket contributes to
+ *   betti     nlevels * ndegs at index i*ndegs + u
+ *   hilbnum   ndegs, the multigraded Hilbert numerator: the coefficient of
+ *             the monomial degs[u] is hilbnum[u].  NULL on a truncated
+ *             table, the numerator being an alternating sum over every
+ *             level, exactly as max_level refuses the heft indexed one
+ *   degshift  dlen, the multidegree subtracted from every row degree, so
+ *             the caller's own degrees are degs plus this
+ *
+ * degs, heft, betti and hilbnum are allocated with mallocp and released by
+ * free_module_mtable_data. If mallocp fails, the table counts are zero
+ * and any non-NULL arrays still need to be released. degshift is a fixed
+ * size array inside the struct. */
+
 #define RES_MTAB_MAXLEN 64  /* slots the inline degshift holds */
+
+typedef struct res_mtable_t res_mtable_t;
+struct res_mtable_t
+{
+    int32_t  nlevels;
+    int32_t  ndegs;
+    int32_t  dlen;
+    int32_t  degshift[RES_MTAB_MAXLEN];
+    int32_t *degs;
+    int32_t *heft;
+    int32_t *betti;
+    int32_t *hilbnum;
+};
+
+void free_module_mtable_data(
+        void (*freep) (void *),
+        res_mtable_t *mtab
+        );
+
+int64_t export_module_betti(
+        void *(*mallocp) (size_t),
+        /* return values */
+        int32_t *nlevels,
+        int32_t *maxdeg,
+        int32_t *degshift,   /* may be NULL */
+        int32_t **betti,     /* may be NULL */
+        int32_t **hilbnum,   /* may be NULL */
+        int32_t *pdim,       /* may be NULL */
+        int32_t *reg,        /* may be NULL */
+        int32_t *dimension,  /* may be NULL */
+        int64_t *degree,     /* may be NULL */
+        res_mtable_t *mtab,  /* may be NULL */
+        /* input values */
+        const int32_t *lens,
+        const int32_t *exps,
+        const int32_t *comps,
+        const void *cfs,
+        const int32_t *row_degs, /* may be NULL */
+        const uint32_t field_char,
+        const int32_t mon_order,
+        const res_strat_t *strat,     /* NULL means the default  */
+        const res_grading_t *grading, /* NULL means the standard */
+        const int32_t nr_vars,
+        const int32_t nr_rows,
+        const int32_t nr_gens,
+        const int32_t max_level,
+        const int32_t minimal,
+        const int32_t verify,
+        const int32_t ht_size,
+        const int32_t nr_threads,
+        const int32_t max_nr_pairs,
+        const int32_t la_option,
+        const int32_t info_level
+        );
+
+void free_module_betti_result_data(
+        void (*freep) (void *),
+        int32_t **betti,
+        int32_t **hilbnum
+        );
 
 #ifdef __cplusplus
 }

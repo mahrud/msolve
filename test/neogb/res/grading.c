@@ -268,6 +268,86 @@ static void res_test_degree_buckets(
     res_dgrp_free(&g);
 }
 
+/* A grading the engine cannot run, and input the grading cannot grade. */
+static void res_test_grading_rejects_bad_input(
+        void
+        )
+{
+    const int32_t lens[2]  = {1, 1};
+    const int32_t exps[4]  = {2,0,  1,1};
+    const int32_t comps[2] = {1, 1};
+    int32_t cfs[2]         = {1, 1};
+
+    const int32_t vdegs[4] = {1,0,  1,1};
+    const int32_t heft[1]  = {1};
+
+    int32_t nlv = 0, maxdeg = 0;
+
+
+    /* a torsion factor of order one is not a torsion factor */
+    const int32_t bad_tord[1] = {1};
+    const res_grading_t g1 = {1, 1, bad_tord, vdegs, heft};
+    RES_CHECK(export_module_betti(malloc, &nlv, &maxdeg, NULL, NULL, NULL,
+                NULL, NULL, NULL, NULL, NULL,
+                lens, exps, comps, cfs, NULL, RES_FC, 0, NULL, &g1,
+                2, 1, 2, 0, 0, 0, 12, 1, 0, 2, 0) == 0,
+            "a torsion factor of order below two is refused");
+
+    /* torsion without the orders to reduce by */
+    const res_grading_t g2 = {1, 1, NULL, vdegs, heft};
+    RES_CHECK(export_module_betti(malloc, &nlv, &maxdeg, NULL, NULL, NULL,
+                NULL, NULL, NULL, NULL, NULL,
+                lens, exps, comps, cfs, NULL, RES_FC, 0, NULL, &g2,
+                2, 1, 2, 0, 0, 0, 12, 1, 0, 2, 0) == 0,
+            "torsion factors without their orders are refused");
+
+    /* no degrees at all */
+    const res_grading_t g3 = {1, 0, NULL, NULL, heft};
+    RES_CHECK(export_module_betti(malloc, &nlv, &maxdeg, NULL, NULL, NULL,
+                NULL, NULL, NULL, NULL, NULL,
+                lens, exps, comps, cfs, NULL, RES_FC, 0, NULL, &g3,
+                2, 1, 2, 0, 0, 0, 12, 1, 0, 2, 0) == 0,
+            "a grading without variable degrees is refused");
+
+    /* a variable of heft degree zero: the degree by degree schedule would
+     * never terminate, so this is refused rather than attempted */
+    const int32_t zdegs[2] = {1, 0};
+    const res_grading_t g4 = {1, 0, NULL, zdegs, heft};
+    RES_CHECK(export_module_betti(malloc, &nlv, &maxdeg, NULL, NULL, NULL,
+                NULL, NULL, NULL, NULL, NULL,
+                lens, exps, comps, cfs, NULL, RES_FC, 0, NULL, &g4,
+                2, 1, 2, 0, 0, 0, 12, 1, 0, 2, 0) == 0,
+            "a variable of heft degree zero is refused");
+
+    /* Input that is homogeneous for the heft but not for the grading:
+     * x^2 + xy has heft degree 2 throughout, and multidegrees (2,0) and
+     * (1,1), so it is graded for Z and not for Z^2.  Catching this needs
+     * the multidegree of every term, which is exactly what the heft
+     * homogeneity test the engine had before cannot see. */
+    const int32_t mdegs[4] = {1,0,  0,1};
+    const int32_t mheft[2] = {1, 1};
+    const res_grading_t g5 = {2, 0, NULL, mdegs, mheft};
+    const int32_t ilens[1]  = {2};
+    const int32_t iexps[4]  = {2,0,  1,1};
+    const int32_t icomps[2] = {1, 1};
+    int32_t icfs[2]         = {1, 1};
+    RES_CHECK(export_module_betti(malloc, &nlv, &maxdeg, NULL, NULL, NULL,
+                NULL, NULL, NULL, NULL, NULL,
+                ilens, iexps, icomps, icfs, NULL, RES_FC, 0, NULL, &g5,
+                2, 1, 1, 0, 0, 0, 12, 1, 0, 2, 0) == 0,
+            "input homogeneous only for the heft is refused as multigraded");
+
+    /* ... and the very same input *is* accepted for the heft grading it is
+     * homogeneous for, which is what makes the refusal above about the
+     * grading rather than about the input */
+    icfs[0] = 1; icfs[1] = 1;
+    RES_CHECK(export_module_betti(malloc, &nlv, &maxdeg, NULL, NULL, NULL,
+                NULL, NULL, NULL, NULL, NULL,
+                ilens, iexps, icomps, icfs, NULL, RES_FC, 0, NULL, NULL,
+                2, 1, 1, 0, 0, 0, 12, 1, 0, 2, 0) > 0,
+            "the same input is accepted under the standard grading");
+}
+
 static void res_test_large_torsion_products(
         void
         )
@@ -305,5 +385,6 @@ int main(void)
     res_test_torsion_grading();
     res_test_grading_rejects_bad_heft();
     res_test_degree_buckets();
+    res_test_grading_rejects_bad_input();
     return res_test_failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }

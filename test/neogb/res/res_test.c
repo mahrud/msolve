@@ -20,6 +20,171 @@
 
 int res_test_failures;
 
+/* Runs export_module_betti under a grading and checks the multigraded
+ * table entry for entry, the heft table entry for entry, and that the one
+ * really is the fibrewise sum of the other.  ref is triples-with-a-degree:
+ * level, then dlen degree slots, then the count, terminated by a level of
+ * -1.  href is the heft table in the usual (level, degree, count) triples. */
+void res_check_graded_betti(
+        const char *what,
+        const res_grading_t * const grading,
+        const int32_t *lens,
+        const int32_t *exps,
+        const int32_t *comps,
+        const int32_t *cfs,
+        const int32_t *row_degs,
+        const int32_t nv,
+        const int32_t nrows,
+        const int32_t ngens,
+        const int32_t *ref,
+        const int32_t *href,
+        const int32_t rpdim,
+        const int32_t rreg,
+        const int32_t rdim,
+        const int64_t rdeg
+        )
+{
+    int32_t i, l;
+
+    const int32_t dlen = res_grading_len(grading);
+
+    int32_t nlv = 0, maxdeg = 0, shift = 0;
+    int32_t pdim = -2, reg = -2, dim = -2;
+    int64_t deg  = -1;
+    int32_t *tab = NULL, *num = NULL;
+    res_mtable_t mt;
+
+    memset(&mt, 0, sizeof(res_mtable_t));
+
+    const int64_t nelts = export_module_betti(malloc, &nlv, &maxdeg, &shift,
+            &tab, &num, &pdim, &reg, &dim, &deg, &mt,
+            lens, exps, comps, cfs, row_degs, RES_FC, 0 /* drl */,
+            NULL, grading, nv, nrows, ngens, 0 /* full */, 1 /* minimal */,
+            1 /* verify */, 12, 1, 0, 2, 0);
+
+    RES_CHECK(nelts > 0 && tab != NULL && mt.betti != NULL, what);
+    if (nelts <= 0 || tab == NULL || mt.betti == NULL) {
+        free_module_betti_result_data(free, &tab, &num);
+        free_module_mtable_data(free, &mt);
+        return;
+    }
+
+    RES_CHECK(mt.dlen == dlen,
+            "the multigraded table reports the grading's own degree length");
+    RES_CHECK(mt.nlevels == nlv,
+            "both tables report the same levels");
+
+    /* every reference entry is present in the multigraded table, and the
+     * table holds nothing besides them */
+    int ok = 1;
+    int64_t want = 0, seen = 0;
+    for (i = 0; ref[i] >= 0; i += dlen + 2) {
+        int32_t u, found = -1;
+        want += ref[i + dlen + 1];
+        for (u = 0; u < mt.ndegs; ++u) {
+            int32_t j, eq = 1;
+            for (j = 0; j < dlen; ++j) {
+                if (mt.degs[u*dlen + j] != ref[i + 1 + j]) {
+                    eq = 0;
+                }
+            }
+            if (eq) {
+                found = u;
+            }
+        }
+        if (found < 0 || ref[i] >= mt.nlevels
+                || mt.betti[ref[i]*mt.ndegs + found] != ref[i + dlen + 1]) {
+            ok = 0;
+        }
+    }
+    for (l = 0; l < mt.nlevels; ++l) {
+        for (i = 0; i < mt.ndegs; ++i) {
+            seen += mt.betti[l*mt.ndegs + i];
+        }
+    }
+    RES_CHECK(ok && seen == want,
+            "the multigraded Betti table matches its Macaulay2 reference");
+
+    /* the heft table, which has to stay exactly what it always was */
+    int hok = 1;
+    int64_t hwant = 0, hseen = 0;
+    for (i = 0; href[i] >= 0; i += 3) {
+        hwant += href[i+2];
+        if (href[i] >= nlv || href[i+1] > maxdeg
+                || tab[href[i]*(maxdeg+1) + href[i+1]] != href[i+2]) {
+            hok = 0;
+        }
+    }
+    for (l = 0; l < nlv; ++l) {
+        int32_t d;
+        for (d = 0; d <= maxdeg; ++d) {
+            hseen += tab[l*(maxdeg+1) + d];
+        }
+    }
+    RES_CHECK(hok && hseen == hwant,
+            "the heft indexed Betti table matches its Macaulay2 reference");
+
+    /* and the two are the same numbers: summing the multigraded table over
+     * a heft fibre has to reproduce the heft table.  This is the check
+     * that fails if the rank extraction blocks by the wrong thing. */
+    int fib = 1;
+    int32_t *acc = (int32_t *)calloc(
+            (unsigned long)nlv * (unsigned long)(maxdeg+1), sizeof(int32_t));
+    if (acc != NULL) {
+        for (l = 0; l < mt.nlevels; ++l) {
+            for (i = 0; i < mt.ndegs; ++i) {
+                const int32_t h = mt.heft[i];
+                if (h < 0 || h > maxdeg) {
+                    fib = 0;
+                    continue;
+                }
+                acc[l*(maxdeg+1) + h] += mt.betti[l*mt.ndegs + i];
+            }
+        }
+        for (l = 0; l < nlv; ++l) {
+            int32_t d;
+            for (d = 0; d <= maxdeg; ++d) {
+                if (acc[l*(maxdeg+1) + d] != tab[l*(maxdeg+1) + d]) {
+                    fib = 0;
+                }
+            }
+        }
+        free(acc);
+    }
+    RES_CHECK(fib, "the heft table is the multigraded one summed over each "
+            "heft fibre");
+
+    /* the same identity for the Hilbert numerator */
+    int nok = 1;
+    if (num != NULL) {
+        int32_t *hn = (int32_t *)calloc(
+                (unsigned long)maxdeg + 1, sizeof(int32_t));
+        if (hn != NULL) {
+            for (i = 0; i < mt.ndegs; ++i) {
+                if (mt.heft[i] >= 0 && mt.heft[i] <= maxdeg) {
+                    hn[mt.heft[i]] += mt.hilbnum[i];
+                }
+            }
+            for (i = 0; i <= maxdeg; ++i) {
+                if (hn[i] != num[i]) {
+                    nok = 0;
+                }
+            }
+            free(hn);
+        }
+    }
+    RES_CHECK(nok, "the heft Hilbert numerator is the multigraded one "
+            "specialized along the heft");
+
+    RES_CHECK(pdim == rpdim, "the projective dimension matches Macaulay2");
+    RES_CHECK(reg == rreg, "the regularity matches Macaulay2");
+    RES_CHECK(dim == rdim, "the Krull dimension matches Macaulay2");
+    RES_CHECK(deg == rdeg, "the degree matches Macaulay2");
+
+    free_module_betti_result_data(free, &tab, &num);
+    free_module_mtable_data(free, &mt);
+}
+
 int64_t res_run_resolution_stop(
         res_res_t *r,
         const int32_t *lens,

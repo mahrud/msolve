@@ -249,6 +249,41 @@ static void res_test_module_gb_rejects_bad_input(
             "characteristic zero is refused");
 }
 
+/* The same weighted ring, but an ideal whose *order* depends on the
+ * weights: y^4 - x^5 z and z^2 - x^2 y^2 are weighted homogeneous of
+ * degrees 8 and 6 and are not homogeneous at all for the standard grading,
+ * so the weights are not decoration here -- they decide which term of each
+ * generator leads, hence the Gröbner basis, hence the frame.  Under plain
+ * degree reverse lexicographic the lead of the first would be x^5 z rather
+ * than y^4.
+ *
+ * This is the test that fails if the heft degree is not carried in ev[DEG]:
+ * the input then looks inhomogeneous and is refused outright.  Macaulay2
+ * reference in test/neogb/res/res_reference.m2. */
+static void res_test_weighted_order(
+        void
+        )
+{
+    const int32_t vdegs[3] = {1, 2, 3};
+    const res_grading_t grading = {1, 0, NULL, vdegs, NULL};
+
+    const int32_t lens[2]  = {2, 2};
+    const int32_t exps[12] = {
+        0,4,0, 5,0,1,   /* y^4 - x^5 z,   weighted degree 8 */
+        0,0,2, 2,2,0    /* z^2 - x^2 y^2, weighted degree 6 */
+    };
+    const int32_t comps[4] = {1, 1, 1, 1};
+    const int32_t cfs[4]   = {1, RES_FC-1, 1, RES_FC-1};
+
+    const int32_t ref[]  = {0,0,1,  1,6,1,  1,8,1,  2,14,1,  -1};
+    const int32_t href[] = {0,0,1,  1,6,1,  1,8,1,  2,14,1,  -1};
+
+    res_check_graded_betti(
+            "a weighted grading decides the order, not just the degrees",
+            &grading, lens, exps, comps, cfs, NULL, 3, 1, 2,
+            ref, href, 2 /* pdim */, 12 /* reg */, 1 /* dim */, 48 /* deg */);
+}
+
 static void res_test_syz_of_input_elimination_order(
         void
         )
@@ -876,5 +911,6 @@ int main(void)
     res_test_syz_limit();
     res_test_syz_limit_stops_early();
     res_test_syz_rows();
+    res_test_weighted_order();
     return res_test_failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }

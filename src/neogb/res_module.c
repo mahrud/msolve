@@ -2127,3 +2127,368 @@ cleanup:
 
     return nterms;
 }
+
+/* --------------------------------------------------------------------- *
+ *  Minimal Betti numbers and Hilbert information
+ * --------------------------------------------------------------------- */
+
+void free_module_betti_result_data(
+        void (*freep) (void *),
+        int32_t **betti,
+        int32_t **hilbnum
+        )
+{
+    if (betti != NULL && *betti != NULL) {
+        (*freep)(*betti);
+        *betti = NULL;
+    }
+    if (hilbnum != NULL && *hilbnum != NULL) {
+        (*freep)(*hilbnum);
+        *hilbnum = NULL;
+    }
+}
+
+void free_module_mtable_data(
+        void (*freep) (void *),
+        res_mtable_t *mtab
+        )
+{
+    if (mtab == NULL) {
+        return;
+    }
+    if (mtab->degs != NULL) {
+        (*freep)(mtab->degs);
+        mtab->degs = NULL;
+    }
+    if (mtab->heft != NULL) {
+        (*freep)(mtab->heft);
+        mtab->heft = NULL;
+    }
+    if (mtab->betti != NULL) {
+        (*freep)(mtab->betti);
+        mtab->betti = NULL;
+    }
+    if (mtab->hilbnum != NULL) {
+        (*freep)(mtab->hilbnum);
+        mtab->hilbnum = NULL;
+    }
+    mtab->ndegs = 0;
+}
+
+typedef struct module_betti_output_t module_betti_output_t;
+struct module_betti_output_t
+{
+    void *(*mallocp) (size_t);
+    int32_t *nlevels, *maxdeg, *degshift;
+    int32_t **betti, **hilbnum;
+    int32_t *pdim, *reg, *dimension;
+    int64_t *degree;
+    res_mtable_t *mtab;
+};
+
+static void module_betti_reset(
+        const module_betti_output_t * const out
+        )
+{
+    *out->nlevels = 0;
+    *out->maxdeg  = 0;
+    if (out->degshift != NULL) {
+        *out->degshift = 0;
+    }
+    if (out->betti != NULL) {
+        *out->betti = NULL;
+    }
+    if (out->hilbnum != NULL) {
+        *out->hilbnum = NULL;
+    }
+    if (out->mtab != NULL) {
+        memset(out->mtab, 0, sizeof(res_mtable_t));
+    }
+}
+
+static int module_export_betti_table(
+        const module_betti_output_t *out,
+        const res_betti_t *bt,
+        const int32_t *mdegshift,
+        const len_t rlv,
+        const int complete,
+        const int minimal
+        )
+{
+    const res_frame_t *f = bt->f;
+    const size_t nd  = (size_t)bt->maxdeg + 1;
+    const size_t tsz = (size_t)rlv * nd * sizeof(int32_t);
+    const len_t glen = f->grp->len;
+    const __int128 dshift = res_heft_dot(f->grp, mdegshift);
+    int32_t xpd = -1, xreg = -1;
+    if (out->degshift != NULL && (dshift < INT32_MIN || dshift > INT32_MAX)) {
+        fprintf(ERRSTREAM, "The Betti degree shift exceeds int32_t.\n");
+        return 1;
+    }
+    if (out->pdim != NULL || out->reg != NULL) {
+        xpd = res_betti_pdim(bt);
+        if (out->reg != NULL && xpd >= 0) {
+            const __int128 reg = res_betti_reg(bt) + dshift;
+            if (reg < INT32_MIN || reg > INT32_MAX) {
+                fprintf(ERRSTREAM, "The regularity exceeds int32_t.\n");
+                return 1;
+            }
+            xreg = (int32_t)reg;
+        }
+    }
+    int32_t xdim     = -1;
+    int64_t xdeg     = 0;
+
+    if (out->dimension != NULL || out->degree != NULL) {
+        if (res_hilbert_invariants(bt->hilb, (len_t)nd, f->ht->nv,
+                    &xdim, &xdeg)) {
+            return 1;
+        }
+    }
+
+    const size_t sizes[2] = {
+        out->betti != NULL ? tsz : 0,
+        out->hilbnum != NULL ? nd * sizeof(int32_t) : 0
+    };
+    void *arrays[2] = {NULL};
+    const int alloc_failed = module_alloc_arrays(out->mallocp, 2, sizes, arrays);
+    if (out->betti != NULL) {
+        *out->betti = arrays[0];
+    }
+    if (out->hilbnum != NULL) {
+        *out->hilbnum = arrays[1];
+    }
+    if (alloc_failed) {
+        return 1;
+    }
+
+    if (out->betti != NULL) {
+        memcpy(*out->betti, minimal ? bt->betti : bt->frame, tsz);
+    }
+    if (out->hilbnum != NULL) {
+        memcpy(*out->hilbnum, bt->hilb, nd * sizeof(int32_t));
+    }
+
+    if (out->mtab != NULL) {
+        const size_t ndeg = (size_t)bt->ndeg;
+        const size_t mtsz = (size_t)rlv * ndeg * sizeof(int32_t);
+
+        if (ndeg > 0) {
+            const size_t msizes[4] = {
+                ndeg * (size_t)glen * sizeof(int32_t),
+                ndeg * sizeof(int32_t),
+                mtsz,
+                complete ? ndeg * sizeof(int32_t) : 0
+            };
+            void *marrays[4] = {NULL};
+            const int malloc_failed =
+                module_alloc_arrays(out->mallocp, 4, msizes, marrays);
+            out->mtab->degs    = marrays[0];
+            out->mtab->heft    = marrays[1];
+            out->mtab->betti   = marrays[2];
+            out->mtab->hilbnum = marrays[3];
+            if (malloc_failed) {
+                return 1;
+            }
+            memcpy(out->mtab->degs, bt->mdegs, msizes[0]);
+            memcpy(out->mtab->betti, minimal ? bt->mbetti : bt->mframe, mtsz);
+            if (complete) {
+                memcpy(out->mtab->hilbnum, bt->mhilb, msizes[3]);
+            }
+            for (hl_t u = 0; u < bt->ndeg; ++u) {
+                out->mtab->heft[u] = (int32_t)bt->mheft[u];
+            }
+        }
+        out->mtab->nlevels = (int32_t)rlv;
+        out->mtab->ndegs   = (int32_t)bt->ndeg;
+        out->mtab->dlen    = (int32_t)glen;
+        memcpy(out->mtab->degshift, mdegshift, (size_t)glen * sizeof(int32_t));
+    }
+    if (out->pdim != NULL) {
+        *out->pdim = xpd;
+    }
+    if (out->reg != NULL) {
+        *out->reg = xreg;
+    }
+    if (out->dimension != NULL) {
+        *out->dimension = xdim;
+    }
+    if (out->degree != NULL) {
+        *out->degree = xdeg;
+    }
+
+    *out->nlevels = (int32_t)rlv;
+    *out->maxdeg  = (int32_t)bt->maxdeg;
+    if (out->degshift != NULL) {
+        *out->degshift = (int32_t)dshift;
+    }
+
+    return 0;
+}
+
+/* Use one extra level for scalar cancellation. A one-shot call can
+ * initialize the differential from its basis if the frame needs it.
+ * A handle has already initialized level 1 and supplies its differential. */
+static int64_t module_betti_from_frame(
+        const module_betti_output_t * const out,
+        res_frame_t *f,
+        res_diff_t **rd,
+        const module_input_t * const mi,
+        const int32_t *mdegshift,
+        const int32_t max_level,
+        const int32_t minimal,
+        const int32_t verify
+        )
+{
+    const int frame_complete = res_frame_is_complete(f);
+    const int compute_ranks = minimal || out->pdim != NULL || out->reg != NULL;
+    const len_t ceiling = max_level > 0 ? (len_t)max_level + 1 : f->nlv;
+    if (!frame_complete && (max_level == 0 || ceiling > f->nlv)) {
+        fprintf(ERRSTREAM, "The Betti query extends beyond the stored frame.\n");
+        return 0;
+    }
+    const len_t rlv = ceiling < f->nlv ? ceiling : f->nlv;
+    const len_t nlv = rlv < f->nlv ? rlv + 1 : rlv;
+    const int complete = frame_complete && rlv == f->nlv;
+    if (!complete && (out->hilbnum != NULL || out->dimension != NULL
+                || out->degree != NULL || out->pdim != NULL || out->reg != NULL)) {
+        fprintf(ERRSTREAM, "Invariants of the whole module need a complete "
+                "Betti table.\n");
+        return 0;
+    }
+    if (!frame_complete && compute_ranks && rlv == f->nlv) {
+        fprintf(ERRSTREAM, "An exact Betti table through level %u needs "
+                "one more frame level.\n", (unsigned)(rlv - 1));
+        return 0;
+    }
+
+    res_betti_t *bt = res_betti_new(f, nlv, compute_ranks, out->mtab != NULL);
+    if (bt == NULL) {
+        fprintf(ERRSTREAM, "Could not tabulate the frame ranks.\n");
+        return 0;
+    }
+    int64_t nelts = 0;
+    const int need_ranks = compute_ranks && nlv > 1;
+    const int koszul = need_ranks && !verify && complete && res_betti_koszul(bt);
+    if (need_ranks && !koszul && (verify || res_betti_has_scalar_blocks(bt))) {
+        if (*rd == NULL && mi != NULL) {
+            *rd = res_diff_new(f, mi->st->fc);
+            if (*rd == NULL || res_diff_init(*rd, mi->gb, mi->gb->ht, mi->st)) {
+                fprintf(ERRSTREAM, "Could not initialize the differential.\n");
+                goto cleanup;
+            }
+        }
+        const int ranks_only = mi != NULL && !verify;
+        if (res_diff_compute_prefix(*rd, nlv-1, ranks_only)) {
+            goto cleanup;
+        }
+        if (res_diff_verify_thru(*rd, nlv-1-ranks_only, verify != 0, 1)) {
+            fprintf(ERRSTREAM, "The computed differential is not a "
+                    "complex.\n");
+            goto cleanup;
+        }
+        if (res_betti_minimalize(bt, *rd)) {
+            goto cleanup;
+        }
+    }
+
+    if (module_export_betti_table(out, bt, mdegshift, rlv, complete, minimal)) {
+        goto cleanup;
+    }
+    for (len_t lev = 0; lev < nlv; ++lev) {
+        nelts += f->lv[lev].ld;
+    }
+
+cleanup:
+    res_betti_free(&bt);
+    return nelts;
+}
+
+int64_t export_module_betti(
+        void *(*mallocp) (size_t),
+        int32_t *nlevels,
+        int32_t *maxdeg,
+        int32_t *degshift,
+        int32_t **betti,
+        int32_t **hilbnum,
+        int32_t *pdim,
+        int32_t *reg,
+        int32_t *dimension,
+        int64_t *degree,
+        res_mtable_t *mtab,
+        const int32_t *lens,
+        const int32_t *exps,
+        const int32_t *comps,
+        const void *cfs,
+        const int32_t *row_degs,
+        const uint32_t field_char,
+        const int32_t mon_order,
+        const res_strat_t * const strat,
+        const res_grading_t * const grading,
+        const int32_t nr_vars,
+        const int32_t nr_rows,
+        const int32_t nr_gens,
+        const int32_t max_level,
+        const int32_t minimal,
+        const int32_t verify,
+        const int32_t ht_size,
+        const int32_t nr_threads,
+        const int32_t max_nr_pairs,
+        const int32_t la_option,
+        const int32_t info_level
+        )
+{
+    const module_betti_output_t out = {
+        mallocp, nlevels, maxdeg, degshift, betti, hilbnum,
+        pdim, reg, dimension, degree, mtab
+    };
+    module_betti_reset(&out);
+    if (max_level < 0) {
+        fprintf(ERRSTREAM, "A negative truncation level makes no sense.\n");
+        return 0;
+    }
+
+    int64_t nelts = 0;
+    module_input_t mi;
+    res_frame_t *f = NULL;
+    res_diff_t *rd = NULL;
+
+    if (module_gb_from_input(&mi, lens, exps, comps, cfs, row_degs,
+                field_char, mon_order, NULL, strat, 1 /* a resolution follows */,
+                grading, NULL, NULL, NULL, 0, nr_vars, nr_rows,
+                nr_gens, ht_size, nr_threads, max_nr_pairs, la_option,
+                1 /* reduce */, info_level)) {
+        return 0;
+    }
+
+    ht_t *bht = mi.gb->ht;
+
+    if (!module_input_is_graded(&mi)) {
+        module_input_clear(&mi);
+        return 0;
+    }
+
+    /* Keep one more level than will be reported so the top Betti
+     * numbers include the rank of the differential coming into it. */
+    const int32_t limit = max_level > 0 && max_level < INT32_MAX
+        ? max_level + 1 : 0;
+    f = res_frame_new(mi.grp, mi.st, limit);
+    if (f == NULL) {
+        fprintf(ERRSTREAM, "Could not set up the Schreyer frame.\n");
+        goto cleanup;
+    }
+    if (res_frame_init(f, mi.gb, bht, mi.rowmd)) {
+        goto cleanup;
+    }
+    if (res_frame_complete(f) < 0 || res_frame_verify(f)) {
+        goto cleanup;
+    }
+    nelts = module_betti_from_frame(&out, f, &rd, &mi, mi.degshift,
+            max_level, minimal, verify);
+
+cleanup:
+    res_diff_free(&rd);
+    res_frame_free(&f);
+    module_input_clear(&mi);
+    return nelts;
+}

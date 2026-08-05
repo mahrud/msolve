@@ -19,6 +19,7 @@ check_PROGRAMS  = \
 			  neogb_res_resolution \
 			  neogb_res_module \
 			  neogb_res_quotient \
+			  neogb_res_betti \
 			  fglm_build_matrixn_radical-shape-31 \
 			  fglm_build_matrixn_nonradical-shape-31 \
 			  fglm_build_matrixn_nonradical-radicalshape-31 \
@@ -172,6 +173,7 @@ neogb_res_grading_SOURCES = test/neogb/res/grading.c $(res_test_sources)
 neogb_res_resolution_SOURCES = test/neogb/res/resolution.c $(res_test_sources)
 neogb_res_module_SOURCES = test/neogb/res/module.c $(res_test_sources)
 neogb_res_quotient_SOURCES = test/neogb/res/quotient.c $(res_test_sources)
+neogb_res_betti_SOURCES = test/neogb/res/betti.c $(res_test_sources)
 EXTRA_DIST = test/neogb/order/block_reference.m2
 fglm_build_matrixn_radical_shape_31_SOURCES = test/fglm/build_matrixn_radical-shape-31.c
 fglm_build_matrixn_nonradical_shape_31_SOURCES = test/fglm/build_matrixn_nonradical-shape-31.c

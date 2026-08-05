@@ -830,6 +830,283 @@ static void res_test_resolution_rejects_bad_input(
     res_free_resolution(&r);
 }
 
+/* --------------------------------------------------------------------- *
+ *  Strategies
+ *
+ *  The order the resolution runs in is a parameter, and the four bases
+ *  and directions produce genuinely different Gröbner bases, frames and
+ *  differentials -- the whole point of making it a parameter.  What they
+ *  must *not* change is anything that is an invariant of the module, and
+ *  that is what these tests pin down:
+ *
+ *    - the minimal Betti numbers, entry for entry;
+ *    - the Hilbert numerator, which is the alternating sum of the frame
+ *      ranks under every strategy even though the ranks themselves are
+ *      not equal;
+ *    - projective dimension, regularity, Krull dimension and degree.
+ *
+ *  Anything wrong with a comparator shows up here immediately, because a
+ *  broken order gives a Gröbner basis that is not one and the ranks stop
+ *  telescoping.  d o d = 0 is checked exactly for every strategy too, on
+ *  the resolution rather than the table.
+ * --------------------------------------------------------------------- */
+static const res_strat_t res_strat_matrix[4] = {
+    {RES_MORD_POT, RES_POS_DOWN, RES_LIFT_SCHREYER},
+    {RES_MORD_POT, RES_POS_UP,   RES_LIFT_SCHREYER},
+    {RES_MORD_TOP, RES_POS_DOWN, RES_LIFT_SCHREYER},
+    {RES_MORD_TOP, RES_POS_UP,   RES_LIFT_SCHREYER}
+};
+
+static void res_check_strategies(
+        const char *what,
+        const int32_t *lens,
+        const int32_t *exps,
+        const int32_t *comps,
+        const int32_t *cfs,
+        const int32_t *row_degs,
+        const int32_t nv,
+        const int32_t nrows,
+        const int32_t ngens
+        )
+{
+    int32_t k, i, d;
+    char msg[160];
+
+    int32_t rnlv = 0, rmax = 0, rshift = 0, rpdim = 0, rreg = 0, rdim = 0;
+    int64_t rdeg = 0;
+    int32_t *rbetti = NULL, *rhilb = NULL;
+
+    for (k = 0; k < 4; ++k) {
+        const res_strat_t * const sp = res_strat_matrix + k;
+        const char * const nm = res_strat_name(sp);
+
+        int32_t nlv = 0, maxdeg = 0, shift = 0, pdim = 0, reg = 0, dim = 0;
+        int64_t deg = 0;
+        int32_t *betti = NULL, *hilb = NULL;
+        const int64_t n = export_module_betti(malloc, &nlv, &maxdeg, &shift,
+                &betti, &hilb, &pdim, &reg, &dim, &deg, NULL,
+                lens, exps, comps, cfs, row_degs, RES_FC, 0, sp,
+                NULL, nv, nrows, ngens, 0 /* no ceiling */, 1 /* minimal */,
+                0 /* the exact d o d = 0 check runs below instead */,
+                12, 1, 0, 2, 0);
+
+        snprintf(msg, sizeof(msg), "%s resolves under %s", what, nm);
+        RES_CHECK(n > 0 && betti != NULL && hilb != NULL, msg);
+        if (n <= 0 || betti == NULL || hilb == NULL) {
+            free_module_betti_result_data(free, &betti, &hilb);
+            continue;
+        }
+
+        if (k == 0) {
+            rnlv = nlv; rmax = maxdeg; rshift = shift;
+            rpdim = pdim; rreg = reg; rdim = dim; rdeg = deg;
+            rbetti = betti; rhilb = hilb;
+            continue;
+        }
+
+        /* the tables may run to different lengths, the frames being
+         * different; every entry they do not share has to be zero */
+        int okb = shift == rshift;
+        const int32_t md = maxdeg > rmax ? maxdeg : rmax;
+        const int32_t ml = nlv > rnlv ? nlv : rnlv;
+        for (i = 0; i < ml && okb; ++i) {
+            for (d = 0; d <= md; ++d) {
+                const int32_t a = (i < rnlv && d <= rmax)
+                    ? rbetti[(size_t)i * (rmax + 1) + d] : 0;
+                const int32_t b = (i < nlv && d <= maxdeg)
+                    ? betti[(size_t)i * (maxdeg + 1) + d] : 0;
+                if (a != b) {
+                    okb = 0;
+                    break;
+                }
+            }
+        }
+        snprintf(msg, sizeof(msg),
+                "%s has the same minimal Betti numbers under %s", what, nm);
+        RES_CHECK(okb, msg);
+
+        int okh = 1;
+        for (d = 0; d <= md; ++d) {
+            const int32_t a = d <= rmax ? rhilb[d] : 0;
+            const int32_t b = d <= maxdeg ? hilb[d] : 0;
+            if (a != b) {
+                okh = 0;
+            }
+        }
+        snprintf(msg, sizeof(msg),
+                "%s has the same Hilbert numerator under %s", what, nm);
+        RES_CHECK(okh, msg);
+
+        snprintf(msg, sizeof(msg),
+                "%s has the same pdim, regularity, dimension and degree "
+                "under %s", what, nm);
+        RES_CHECK(pdim == rpdim && reg == rreg && dim == rdim && deg == rdeg,
+                msg);
+
+        free_module_betti_result_data(free, &betti, &hilb);
+    }
+    free_module_betti_result_data(free, &rbetti, &rhilb);
+
+    /* and the differential itself, checked exactly, under each strategy */
+    for (k = 0; k < 4; ++k) {
+        res_res_t r;
+        const int64_t n = res_run_resolution(&r, lens, exps, comps, cfs,
+                row_degs, nv, nrows, ngens, 0, RES_SYZ_OF_GB,
+                res_strat_matrix + k);
+        snprintf(msg, sizeof(msg), "%s is a complex under %s", what,
+                res_strat_name(res_strat_matrix + k));
+        const uint32_t pt[8] = {2, 3, 5, 7, 11, 13, 17, 19};
+        RES_CHECK(n > 0 && res_composite_is_zero(&r, nv, pt), msg);
+        res_free_resolution(&r);
+    }
+}
+
+static void res_test_strategies(
+        void
+        )
+{
+    /* an ideal: every strategy has to agree here for a trivial reason,
+     * there being one component, which makes this the control */
+    {
+        const int32_t lens[3]  = {2, 2, 2};
+        const int32_t exps[24] = {
+            0,2,0,0,  1,0,1,0,
+            0,1,1,0,  1,0,0,1,
+            0,0,2,0,  0,1,0,1};
+        const int32_t cfs[6]   = {1, RES_FC-1, 1, RES_FC-1, 1, RES_FC-1};
+        const int32_t comps[6] = {1, 1, 1, 1, 1, 1};
+        res_check_strategies("the twisted cubic",
+                lens, exps, comps, cfs, NULL, 4, 1, 3);
+    }
+
+    /* the catalecticant cokernel, rank two and no degree shift */
+    {
+        const int32_t lens[3]  = {2, 2, 2};
+        const int32_t exps[24] = {
+            1,0,0,0,  0,1,0,0,
+            0,1,0,0,  0,0,1,0,
+            0,0,1,0,  0,0,0,1};
+        const int32_t cfs[6]   = {1, 1, 1, 1, 1, 1};
+        const int32_t comps[6] = {1, 2, 1, 2, 1, 2};
+        const int32_t rd[2]    = {0, 0};
+        res_check_strategies("the catalecticant cokernel",
+                lens, exps, comps, cfs, rd, 4, 2, 3);
+    }
+
+    /* a shifted ambient free module, where the two bases really diverge:
+     * the component's degree shift is in the degree the Gröbner basis was
+     * compared by, so term over position has to add it back and position
+     * over term must not */
+    {
+        const int32_t lens[2]  = {2, 2};
+        const int32_t exps[16] = {
+            2,0,0,0,  0,0,1,0,
+            0,2,0,0,  0,0,0,1};
+        const int32_t cfs[4]   = {1, 1, 1, 1};
+        const int32_t comps[4] = {1, 2, 1, 2};
+        const int32_t rd[2]    = {0, 1};
+        res_check_strategies("coker {{x2,y2},{z,w}} with a shifted row",
+                lens, exps, comps, cfs, rd, 4, 2, 2);
+    }
+
+    /* rank three, so the direction of the component key has three values
+     * to permute rather than two */
+    {
+        const int32_t lens[3]  = {2, 2, 2};
+        const int32_t exps[18] = {
+            1,0,0,  0,1,0,
+            0,1,0,  0,0,1,
+            1,0,0,  0,0,1};
+        const int32_t cfs[6]   = {1, 1, 1, 1, 1, 1};
+        const int32_t comps[6] = {1, 2, 2, 3, 1, 3};
+        const int32_t rd[3]    = {0, 0, 0};
+        res_check_strategies("a rank three module",
+                lens, exps, comps, cfs, rd, 3, 3, 3);
+    }
+}
+
+static void res_test_automatic_order(
+        void
+        )
+{
+    /* (R/(x^2+y^2+z^2))_{>=2}, generated by xy,y^2,xz,yz,z^2.
+     * In POT the leading term z e_4 of the last relation also occurs
+     * in the tail of the first. In TOP the columns are interreduced. */
+    const int32_t lens[] = {3,2,3,2,2,2,2,2};
+    int32_t exps[] = {
+        1,0,0, 0,1,0, 0,0,1,   1,0,0, 0,1,0,
+        1,0,0, 0,0,1, 0,0,1,   1,0,0, 0,0,1,
+        1,0,0, 0,0,1,          0,1,0, 0,0,1,
+        0,1,0, 0,0,1,          0,1,0, 0,0,1
+    };
+    const int32_t comps[] = {1,2,4, 2,1, 3,2,5, 4,1, 5,3, 3,1, 4,2, 5,4};
+    const int32_t cfs[] = {1,1,1, 1,-1, 1,1,1, 1,-1, 1,-1, 1,-1, 1,-1, 1,-1};
+    const int32_t rd[] = {2,2,2,2,2};
+    res_res_t r;
+    res_run_resolution(&r, lens, exps, comps, cfs, rd,
+            3, 5, 8, 0, RES_SYZ_OF_GB, RES_STRATEGY(RES_MORD_POT));
+    RES_CHECK(r.nlv == 4 && r.ranks[1] == 11,
+            "an explicit POT order keeps the larger frame");
+    res_free_resolution(&r);
+
+    const res_strat_t s = res_strat_of_order(RES_MORD_AUTO);
+    res_run_resolution(&r, lens, exps, comps, cfs, rd,
+            3, 5, 8, 0, RES_SYZ_OF_GB, &s);
+    RES_CHECK(r.nlv == 3 && r.ranks[1] == 8 && r.ranks[2] == 3,
+            "the automatic order gives a minimal frame for the conic");
+    res_free_resolution(&r);
+
+    /* Substituting squares preserves the two frames but the presentation
+     * is no longer linear. */
+    for (size_t i = 0; i < sizeof(exps) / sizeof(*exps); ++i) {
+        exps[i] *= 2;
+    }
+    res_run_resolution(&r, lens, exps, comps, cfs, rd,
+            3, 5, 8, 0, RES_SYZ_OF_GB, &s);
+    RES_CHECK(r.nlv == 4 && r.ranks[1] == 11,
+            "the automatic order keeps POT for nonlinear presentations");
+    res_free_resolution(&r);
+}
+
+static void res_test_strategy_names(
+        void
+        )
+{
+    res_strat_t s = res_strat_default();
+
+    RES_CHECK(s.base == RES_MORD_POT && s.pos == RES_POS_DOWN
+            && s.lift == RES_LIFT_SCHREYER,
+            "the default strategy is position over term, component down, "
+            "Schreyer above level zero");
+    RES_CHECK(strcmp(res_strat_name(NULL), "pot-down-schreyer") == 0,
+            "a null strategy names itself as the default");
+    RES_CHECK(strcmp(res_strat_name(&s), "pot-down-schreyer") == 0,
+            "the default strategy has the name the default has");
+    s.base = RES_MORD_TOP;
+    s.pos  = RES_POS_UP;
+    RES_CHECK(strcmp(res_strat_name(&s), "top-up-schreyer") == 0,
+            "each axis appears in the name");
+    RES_CHECK(res_strat_check(&s, 1) == 0,
+            "term over position with the component up is a usable strategy");
+    RES_CHECK(res_strat_check(NULL, 1) == 0,
+            "a null strategy is usable, being the default");
+    s.base = RES_MORD_AUTO;
+    RES_CHECK(strcmp(res_strat_name(&s), "auto-up-schreyer") == 0
+            && res_strat_check(&s, 1) == 0 && res_strat_check(&s, 0) != 0,
+            "automatic order is available only for a Schreyer frame");
+    s.base = RES_MORD_SCHREYER;
+    RES_CHECK(res_strat_check(&s, 1) != 0,
+            "the Schreyer order is not usable as a *base* order");
+    RES_CHECK(strcmp(res_strat_name(&s), "unknown") == 0,
+            "an unusable strategy has no name");
+
+    const res_strat_t t = res_strat_of_order(RES_MORD_TOP);
+    RES_CHECK(t.base == RES_MORD_TOP && t.pos == RES_POS_DOWN
+            && t.lift == RES_LIFT_SCHREYER,
+            "a bare module order becomes that base with the other axes "
+            "left at their defaults");
+}
+
 int main(void)
 {
     res_test_classical_resolutions();
@@ -851,5 +1128,8 @@ int main(void)
     res_test_resolution_truncation();
     res_test_resolution_matches_frame();
     res_test_resolution_rejects_bad_input();
+    res_test_strategy_names();
+    res_test_strategies();
+    res_test_automatic_order();
     return res_test_failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
