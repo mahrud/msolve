@@ -51,6 +51,7 @@ EXTRA_DIST	=		basis.h \
 								res.h \
 								res_internal.h \
 								res_grading.c \
+								res_order.c \
 								meta_data.c \
 								symbol.c \
 								tools.c \

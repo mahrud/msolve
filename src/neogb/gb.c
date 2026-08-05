@@ -36,6 +36,7 @@
 #include "order.c"    /* order and comparison procedures */
 #include "gf2_ext.c"  /* arithmetic in GF(16) and GF(256) */
 #include "res_grading.c" /* gradings by a f.g. abelian group */
+#include "res_order.c"   /* monomial orders on a free module */
 #include "basis.c"    /* basis and polynomial handling */
 #include "la_ff_8.c"  /* finite field linear algebra (8 bit) */
 #include "la_ff_16.c" /* finite field linear algebra (16 bit) */

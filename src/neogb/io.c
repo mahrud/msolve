@@ -1179,6 +1179,15 @@ static inline int use_lex_order(
     return ht->nbl == 1 && ht->mo == 1;
 }
 
+/* A module hash table carries a component slot; its order refines the
+ * base ring order in ht->mo, so it is checked before the ring cases. */
+static inline int use_module_order(
+        const ht_t *ht
+        )
+{
+    return ht->cpos != 0;
+}
+
 static inline int use_17_bit_reduction(
         const uint32_t fc
         )
@@ -1193,6 +1202,9 @@ int initial_input_cmp(
         )
 {
     ht_t *ht = (ht_t *)htp;
+    if (use_module_order(ht)) {
+        return initial_input_cmp_mod(a, b, htp);
+    }
     if (use_block_order(ht)) {
         return initial_input_cmp_blk(a, b, htp);
     }
@@ -1209,6 +1221,9 @@ int initial_gens_cmp(
         )
 {
     ht_t *ht = (ht_t *)htp;
+    if (use_module_order(ht)) {
+        return initial_gens_cmp_mod(a, b, htp);
+    }
     if (use_block_order(ht)) {
         return initial_gens_cmp_blk(a, b, htp);
     }
@@ -1224,6 +1239,9 @@ int monomial_cmp(
         const ht_t *ht
         )
 {
+    if (use_module_order(ht)) {
+        return monomial_cmp_mod(a, b, ht);
+    }
     if (use_block_order(ht)) {
         return monomial_cmp_blk(a, b, ht);
     }
@@ -1240,6 +1258,9 @@ int spair_cmp(
         )
 {
     ht_t *ht = (ht_t *)htp;
+    if (use_module_order(ht)) {
+        return spair_cmp_mod(a, b, htp);
+    }
     if (use_block_order(ht)) {
         return spair_cmp_blk(a, b, htp);
     }
@@ -1256,6 +1277,9 @@ int hcm_cmp(
         )
 {
     ht_t *ht = (ht_t *)htp;
+    if (use_module_order(ht)) {
+        return hcm_cmp_pivots_mod(a, b, htp);
+    }
     if (use_block_order(ht)) {
         return hcm_cmp_pivots_blk(a, b, htp);
     }
