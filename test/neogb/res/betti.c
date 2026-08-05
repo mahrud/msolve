@@ -678,6 +678,149 @@ static void res_test_betti_truncation(
             "the Schreyer order is refused as a base by the Betti table");
 }
 
+static void res_test_comp_betti(
+        void
+        )
+{
+    const int32_t lens[] = {2, 2, 2};
+    const int32_t exps[] = {
+        2,0,0, 0,1,1,  0,2,0, 1,0,1,  0,0,2, 1,1,0
+    };
+    const int32_t comps[] = {1, 1, 1, 1, 1, 1};
+    const int32_t cfs[] = {1, 1, 1, 1, 1, 1};
+    const int32_t vdeg[] = {1,0, 1,1, 1,2};
+    const int32_t tord[] = {3};
+    const int32_t row_deg[] = {4, 2};
+    const res_grading_t grading = {1, 1, tord, vdeg, NULL};
+    res_comp_t *c = res_comp_new(lens, exps, comps, cfs, row_deg, RES_FC, 0,
+            NULL, &grading, 3, 1, 3, 0, 12, 1, 0, 2, 0);
+    RES_CHECK(c != NULL, "created the multigraded Betti handle");
+    if (c == NULL) {
+        return;
+    }
+
+    int32_t *len = NULL, *exp = NULL, *comp = NULL;
+    void *cf = NULL;
+    RES_CHECK(res_comp_differential(malloc, c, 2, &len, &exp, &comp, &cf) > 0,
+            "filled a differential prefix before the Betti query");
+    free_module_differential_data(free, &len, &exp, &comp, &cf);
+
+    for (int32_t limit = 0; limit <= 1; ++limit) {
+        int32_t nlv = 0, md = 0, shift = 0, pd = 0, reg = 0, dim = 0;
+        int32_t rnlv = 0, rmd = 0;
+        int64_t deg = 0;
+        int32_t *betti = NULL, *reference = NULL;
+        res_mtable_t mt, rmt;
+
+        const int64_t count = res_comp_betti(malloc, c, &nlv, &md, &shift,
+                &betti, NULL, limit ? NULL : &pd, limit ? NULL : &reg,
+                limit ? NULL : &dim, limit ? NULL : &deg, &mt, limit, 1, 1);
+        const int64_t ref = export_module_betti(malloc, &rnlv, &rmd, NULL,
+                &reference, NULL, NULL, NULL, NULL, NULL, &rmt,
+                lens, exps, comps, cfs, row_deg, RES_FC, 0, NULL, &grading,
+                3, 1, 3, limit, 1, 0, 12, 1, 0, 2, 0);
+        const size_t width = (size_t)md + 1;
+        RES_CHECK(count > 0 && count == ref && nlv == rnlv && md == rmd
+                && betti != NULL && reference != NULL && shift == 4
+                && memcmp(betti, reference,
+                    (size_t)nlv * width * sizeof(int32_t)) == 0,
+                "the complete and truncated handle tables match one-shot");
+        RES_CHECK(mt.dlen == 2 && mt.ndegs > 0 && mt.ndegs == rmt.ndegs
+                && mt.nlevels == rmt.nlevels
+                && mt.degshift[0] == 4 && mt.degshift[1] == 2
+                && memcmp(mt.degs, rmt.degs, (size_t)mt.ndegs * 2
+                    * sizeof(int32_t)) == 0
+                && memcmp(mt.betti, rmt.betti, (size_t)mt.nlevels * mt.ndegs
+                    * sizeof(int32_t)) == 0,
+                "multidegrees and Betti numbers agree over the torsion grading");
+        if (limit == 0) {
+            RES_CHECK(pd == 3 && reg == 7 && dim == 0 && deg == 8,
+                    "complete queries report the invariants in caller degrees");
+        } else {
+            RES_CHECK(mt.hilbnum == NULL,
+                    "a truncated query omits the multigraded Hilbert numerator");
+        }
+        free_module_betti_result_data(free, &betti, NULL);
+        free_module_betti_result_data(free, &reference, NULL);
+        free_module_mtable_data(free, &mt);
+        free_module_mtable_data(free, &rmt);
+    }
+    res_comp_free(&c);
+
+    c = res_comp_new(lens, exps, comps, cfs, row_deg, RES_FC, 0,
+            NULL, &grading, 3, 1, 3, 2, 12, 1, 0, 2, 0);
+    RES_CHECK(c != NULL && !res_comp_is_complete(c), "created a bounded handle");
+    if (c != NULL) {
+        int32_t nlv = 0, md = 0;
+        int32_t *betti = NULL;
+        RES_CHECK(res_comp_betti(malloc, c, &nlv, &md, NULL, &betti,
+                    NULL, NULL, NULL, NULL, NULL, NULL, 2, 1, 0) == 0
+                && nlv == 0 && betti == NULL,
+                "an exact table rejects a missing lookahead level");
+        RES_CHECK(res_comp_betti(malloc, c, &nlv, &md, NULL, &betti,
+                    NULL, NULL, NULL, NULL, NULL, NULL, 2, 0, 0) > 0
+                && nlv == 3 && betti != NULL,
+                "frame ranks are available through the handle ceiling");
+        free_module_betti_result_data(free, &betti, NULL);
+        RES_CHECK(res_comp_betti(NULL, c, &nlv, &md, NULL, &betti,
+                    NULL, NULL, NULL, NULL, NULL, NULL, 1, 1, 0) == 0
+                && nlv == 0 && betti == NULL,
+                "allocation failure leaves a clean result");
+        RES_CHECK(res_comp_betti(malloc, c, &nlv, &md, NULL, &betti,
+                    NULL, NULL, NULL, NULL, NULL, NULL, 1, 1, 0) > 0
+                && nlv == 2 && betti != NULL && md >= 2 && betti[md + 3] == 3,
+                "a retry can compute exact Betti numbers with one lookahead level");
+        free_module_betti_result_data(free, &betti, NULL);
+    }
+    res_comp_free(&c);
+}
+
+/* The normalized table fits even when a requested scalar in the caller's
+ * grading does not. A failed query must leave the same handle usable. */
+static void res_test_comp_betti_degree_range(void)
+{
+    const int32_t one = 1, two = 2, row = INT32_MAX;
+    int32_t nlv, md, shift, reg, *tab;
+    res_comp_t *c = res_comp_new(&one, &two, &one, &one, &row, RES_FC, 0,
+            NULL, NULL, 1, 1, 1, 0, 12, 1, 0, 2, 0);
+    RES_CHECK(c != NULL, "constructed the shifted quadratic hypersurface");
+    if (c == NULL) {
+        return;
+    }
+    RES_CHECK(res_comp_betti(malloc, c, &nlv, &md, NULL, &tab, NULL, NULL,
+                &reg, NULL, NULL, NULL, 0, 1, 0) == 0 && nlv == 0 && tab == NULL,
+            "regularity INT32_MAX + 1 is reported as out of range");
+    RES_CHECK(res_comp_betti(malloc, c, &nlv, &md, &shift, &tab, NULL, NULL,
+                NULL, NULL, NULL, NULL, 0, 1, 0) == 2 && nlv == 2 && md == 2
+                && shift == INT32_MAX && tab[0] == 1 && tab[5] == 1,
+            "the same handle returns the normalized table and exact shift");
+    free_module_betti_result_data(free, &tab, NULL);
+    res_comp_free(&c);
+
+    const res_grading_t grading = {.r = 1, .degs = &one, .heft = &two};
+    RES_CHECK(export_module_betti(malloc, &nlv, &md, &shift, &tab, NULL, NULL,
+                NULL, NULL, NULL, NULL, &one, &one, &one, &one, &row, RES_FC,
+                0, NULL, &grading, 1, 1, 1, 0, 1, 0, 12, 1, 0, 2, 0) == 0
+                && nlv == 0 && tab == NULL,
+            "one-shot Betti rejects an unrepresentable weighted shift");
+
+    c = res_comp_new(&one, &one, &one, &one, NULL, 4, 0, NULL, NULL,
+            1, 1, 1, 0, 12, 1, 0, 2, 0);
+    RES_CHECK(c == NULL, "a resolution handle requires a prime characteristic");
+    res_comp_free(&c);
+
+    /* Three large positive products exceed int64_t before cancellation. */
+    const int32_t m = INT32_MAX;
+    const int32_t v[] = {0,0,0, 0,0,0, 1}, heft[] = {m,m,m, m,m,m, 1};
+    const int32_t rows[] = {m,m,m, -m,-m,-m, 7};
+    const res_grading_t wide = {.r = 7, .degs = v, .heft = heft};
+    RES_CHECK(export_module_betti(malloc, &nlv, &md, &shift, NULL, NULL, NULL,
+                &reg, NULL, NULL, NULL, &one, &one, &one, &one, rows, RES_FC,
+                0, NULL, &wide, 1, 1, 1, 0, 1, 0, 12, 1, 0, 2, 0) == 2
+                && shift == 7 && reg == 7,
+            "large cancelling heft products preserve a representable result");
+}
+
 int main(void)
 {
     res_test_betti_koszul();
@@ -697,5 +840,7 @@ int main(void)
     res_test_multigraded_module();
     res_test_torsion_betti();
     res_test_explicit_standard_grading();
+    res_test_comp_betti();
+    res_test_comp_betti_degree_range();
     return res_test_failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }

@@ -523,6 +523,65 @@ static void res_test_frame_rejects_exponent_overflow(
             "exponent overflow publishes no partial frame");
 }
 
+/* The resolution kept alive reports multidegrees too, and they have to be
+ * the ones the one shot entry point tabulates. */
+static void res_test_comp_multidegrees(
+        void
+        )
+{
+    const int32_t vdegs[8] = {1,0,  1,0,  0,1,  0,1};
+    const int32_t heft[2]  = {1, 1};
+    const res_grading_t grading = {2, 0, NULL, vdegs, heft};
+
+    const int32_t lens[3]   = {1, 1, 1};
+    const int32_t exps[12]  = {1,0,1,0,  0,1,0,1,  1,0,0,1};
+    const int32_t comps[3]  = {1, 1, 1};
+    int32_t cfs[3]          = {1, 1, 1};
+
+    res_comp_t *c = res_comp_new(lens, exps, comps, cfs, NULL, RES_FC, 0,
+            NULL, &grading, 4, 1, 3, 0, 12, 1, 0, 2, 0);
+
+    RES_CHECK(c != NULL, "a multigraded resolution handle is built");
+    if (c == NULL) {
+        return;
+    }
+
+    RES_CHECK(res_comp_glen(c) == 2,
+            "the handle reports the grading's degree length");
+
+    int32_t shift[2] = {-1, -1};
+    RES_CHECK(res_comp_multidegshift(c, shift) == 0
+            && shift[0] == 0 && shift[1] == 0,
+            "an unshifted ambient module has a zero multidegree shift");
+
+    /* level 1 is the Gröbner basis of (ac, bd, ad), every element of which
+     * sits in multidegree (1,1) */
+    const int32_t rk = res_comp_rank(c, 1);
+    RES_CHECK(rk == 3, "the multigraded frame has three level 1 elements");
+    if (rk > 0) {
+        int32_t *md = (int32_t *)malloc(
+                (unsigned long)rk * 2 * sizeof(int32_t));
+        int32_t *hd = (int32_t *)malloc(
+                (unsigned long)rk * sizeof(int32_t));
+        int ok = md != NULL && hd != NULL
+            && res_comp_multidegrees(c, 1, md) == 0
+            && res_comp_degrees(c, 1, hd) == 0;
+        int32_t k;
+        for (k = 0; ok && k < rk; ++k) {
+            if (md[2*k] != 1 || md[2*k+1] != 1 || hd[k] != 2) {
+                ok = 0;
+            }
+        }
+        RES_CHECK(ok, "every level 1 generator sits in multidegree (1,1), "
+                "of heft degree 2");
+        free(md);
+        free(hd);
+    }
+
+    res_comp_free(&c);
+    RES_CHECK(c == NULL, "the multigraded handle is nulled on free");
+}
+
 /* The Koszul complex on (x,y,z), the one resolution that is forced all
  * the way down to the sign of every entry. */
 static void res_test_resolution_koszul(
@@ -830,6 +889,445 @@ static void res_test_resolution_rejects_bad_input(
     res_free_resolution(&r);
 }
 
+static int res_alloc_calls;
+
+static int res_alloc_fail_at;
+
+static int res_alloc_live;
+
+static void *res_fail_malloc(size_t size)
+{
+    if (++res_alloc_calls == res_alloc_fail_at) {
+        return NULL;
+    }
+    /* Deliberately require the matching deallocator. */
+    int32_t *allocation = malloc(size + sizeof(int32_t));
+    if (allocation == NULL) {
+        return NULL;
+    }
+    res_alloc_live++;
+    return allocation + 1;
+}
+
+static void res_fail_free(void *p)
+{
+    res_alloc_live--;
+    free((int32_t *)p - 1);
+}
+
+static void res_test_output_allocation_failure(void)
+{
+    const int32_t lens[] = {1, 1};
+    const int32_t exps[] = {1,0, 0,1};
+    const int32_t comps[] = {1, 1};
+    int32_t cfs[] = {1, 1};
+    int32_t count, maxdeg;
+    int32_t *ranks, *degs, *len, *exp, *comp;
+    void *cf;
+
+    fprintf(VERBSTREAM, "neogb_res_resolution: allocator errors are expected next\n");
+
+    for (res_alloc_fail_at = 1; res_alloc_fail_at <= 4; ++res_alloc_fail_at) {
+        res_alloc_calls = 0;
+        const int64_t n = export_module_f4(res_fail_malloc, &count, &len,
+                &exp, &comp, &cf, lens, exps, comps, cfs, NULL, RES_FC, 0,
+                NULL, NULL, NULL, NULL, 2, 1, 2, 12, 1, 0, 2, 1, 0);
+        RES_CHECK(n == 0 && count == 0 && res_alloc_calls == res_alloc_fail_at,
+                "basis export reports the allocator failure");
+        free_module_f4_result_data(res_fail_free, &len, &exp, &comp, &cf);
+        RES_CHECK(res_alloc_live == 0,
+                "the caller can release all partial basis output");
+    }
+
+    const int32_t flavors[] = {RES_SYZ_OF_GB, RES_SYZ_OF_INPUT};
+    for (size_t i = 0; i < sizeof(flavors) / sizeof(flavors[0]); ++i) {
+        for (res_alloc_fail_at = 1; res_alloc_fail_at <= 6; ++res_alloc_fail_at) {
+            res_alloc_calls = 0;
+            const int64_t n = export_module_resolution(res_fail_malloc, &count,
+                    &ranks, &degs, &len, &exp, &comp, &cf,
+                    lens, exps, comps, cfs, NULL, RES_FC, 0,
+                    NULL, NULL, NULL, NULL, 2, 1, 2, 2, flavors[i], 0,
+                    12, 1, 0, 2, 0);
+            RES_CHECK(n == 0 && count == 0
+                    && res_alloc_calls == res_alloc_fail_at,
+                    "resolution export reports the allocator failure");
+            free_module_resolution_result_data(res_fail_free, &ranks, &degs,
+                    &len, &exp, &comp, &cf);
+            RES_CHECK(res_alloc_live == 0,
+                    "the caller can release all partial resolution output");
+        }
+    }
+
+    for (res_alloc_fail_at = 1; res_alloc_fail_at <= 6; ++res_alloc_fail_at) {
+        int32_t *betti, *hilbnum;
+        res_mtable_t mtab;
+        res_alloc_calls = 0;
+        const int64_t n = export_module_betti(res_fail_malloc, &count, &maxdeg,
+                NULL, &betti, &hilbnum, NULL, NULL, NULL, NULL, &mtab,
+                lens, exps, comps, cfs, NULL, RES_FC, 0, NULL, NULL,
+                2, 1, 2, 0, 0, 0, 12, 1, 0, 2, 0);
+        RES_CHECK(n == 0 && count == 0 && maxdeg == 0
+                && mtab.nlevels == 0 && mtab.ndegs == 0
+                && res_alloc_calls == res_alloc_fail_at,
+                "Betti export reports the allocator failure");
+        free_module_betti_result_data(res_fail_free, &betti, &hilbnum);
+        free_module_mtable_data(res_fail_free, &mtab);
+        RES_CHECK(res_alloc_live == 0,
+                "the caller can release all partial Betti output");
+    }
+
+    res_comp_t *c = res_comp_new(lens, exps, comps, cfs, NULL,
+            RES_FC, 0, NULL, NULL, 2, 1, 2, 0, 12, 1, 0, 2, 0);
+    RES_CHECK(c != NULL, "allocated a reusable resolution computation");
+    if (c != NULL) {
+        for (res_alloc_fail_at = 1; res_alloc_fail_at <= 4; ++res_alloc_fail_at) {
+            res_alloc_calls = 0;
+            const int64_t n = res_comp_differential(res_fail_malloc, c, 2,
+                    &len, &exp, &comp, &cf);
+            RES_CHECK(n == 0 && res_alloc_calls == res_alloc_fail_at,
+                    "differential export reports the allocator failure");
+            free_module_differential_data(res_fail_free, &len, &exp, &comp, &cf);
+            RES_CHECK(res_alloc_live == 0,
+                    "the caller can release all partial differential output");
+        }
+        RES_CHECK(res_comp_differential(malloc, c, 2, &len, &exp, &comp, &cf) == 2,
+                "the same differential can be exported after allocator failure");
+        free_module_differential_data(free, &len, &exp, &comp, &cf);
+    }
+    res_comp_free(&c);
+}
+
+/* --------------------------------------------------------------------- *
+ *  A resolution kept alive
+ *
+ *  The handle has to be indistinguishable from the one shot entry point:
+ *  same ranks, same degrees in the same storage order, and the same
+ *  differential term for term.  What makes it worth its own tests is the
+ *  laziness -- asking for level i computes levels 2 to i, so asking for
+ *  the levels in descending order makes the driver fill in a prefix it
+ *  was never asked for, and asking twice must change nothing.
+ * --------------------------------------------------------------------- */
+static void res_check_comp(
+        const char *what,
+        const int32_t *lens,
+        const int32_t *exps,
+        const int32_t *comps,
+        const int32_t *cfs,
+        const int32_t *row_degs,
+        const int32_t nv,
+        const int32_t nrows,
+        const int32_t ngens,
+        const int32_t max_level,
+        const int descending
+        )
+{
+    int32_t i, k, lev;
+    int64_t t;
+    res_res_t r;
+
+    const int64_t n = res_run_resolution(&r, lens, exps, comps, cfs,
+            row_degs, nv, nrows, ngens, max_level, RES_SYZ_OF_GB,
+            RES_STRATEGY(RES_MORD_POT));
+    if (n <= 0) {
+        RES_CHECK(0, what);
+        res_free_resolution(&r);
+        return;
+    }
+
+    res_comp_t *c = res_comp_new(lens, exps, comps, cfs, row_degs, RES_FC,
+            0 /* drl */, RES_STRATEGY(RES_MORD_POT), NULL, nv, nrows, ngens, max_level,
+            12 /* ht size */, 1 /* threads */, 0 /* max pairs */,
+            2 /* la */, 0 /* info */);
+
+    RES_CHECK(c != NULL && res_comp_nlevels(c) == r.nlv, what);
+    if (c == NULL || res_comp_nlevels(c) != r.nlv) {
+        res_comp_free(&c);
+        res_free_resolution(&r);
+        return;
+    }
+
+    /* the shape of the resolution, with no differential computed at all */
+    int ok = 1, okd = 1;
+    int32_t off = 0;
+    for (i = 0; i < r.nlv; ++i) {
+        if (res_comp_rank(c, i) != r.ranks[i]) {
+            ok = 0;
+            break;
+        }
+        int32_t *dg = (int32_t *)malloc(
+                (unsigned long)(r.ranks[i] > 0 ? r.ranks[i] : 1)
+                * sizeof(int32_t));
+        if (res_comp_degrees(c, i, dg)) {
+            okd = 0;
+        }
+        for (k = 0; k < r.ranks[i]; ++k) {
+            if (dg[k] != r.degs[off+k]) {
+                okd = 0;
+            }
+        }
+        off += r.ranks[i];
+        free(dg);
+    }
+    RES_CHECK(ok, "the free modules of the handle have the frame's ranks");
+    RES_CHECK(okd, "the free modules of the handle have the frame's degrees, "
+            "in the frame's own storage order");
+    RES_CHECK(res_comp_rank(c, -1) == -1 && res_comp_rank(c, r.nlv) == -1,
+            "a level outside the resolution has no free module");
+
+    /* offsets of each level in the one shot entry point's flat arrays */
+    int64_t *coff = (int64_t *)calloc((unsigned long)r.nlv + 1,
+            sizeof(int64_t));
+    int64_t *toff = (int64_t *)calloc((unsigned long)r.nlv + 1,
+            sizeof(int64_t));
+    for (i = 1; i < r.nlv; ++i) {
+        coff[i+1] = coff[i] + r.ranks[i];
+        toff[i+1] = toff[i];
+        for (k = 0; k < r.ranks[i]; ++k) {
+            toff[i+1] += r.dlen[coff[i] + k];
+        }
+    }
+
+    int okt = 1;
+    for (i = 1; i < r.nlv; ++i) {
+        lev = descending ? r.nlv - i : i;
+
+        int32_t *dlen = NULL, *dexp = NULL, *dcomp = NULL;
+        void *dcf = NULL;
+        const int64_t nterms = res_comp_differential(malloc, c, lev,
+                &dlen, &dexp, &dcomp, &dcf);
+        const int32_t *cf = (const int32_t *)dcf;
+
+        if (nterms != toff[lev+1] - toff[lev] || dlen == NULL
+                || dexp == NULL || dcomp == NULL || cf == NULL) {
+            okt = 0;
+        } else {
+            for (k = 0; k < r.ranks[lev]; ++k) {
+                if (dlen[k] != r.dlen[coff[lev] + k]) {
+                    okt = 0;
+                }
+            }
+            for (t = 0; t < nterms; ++t) {
+                if (dcomp[t] != r.dcomp[toff[lev] + t]
+                        || cf[t] != r.dcf[toff[lev] + t]) {
+                    okt = 0;
+                }
+            }
+            for (t = 0; t < nterms * nv; ++t) {
+                if (dexp[t] != r.dexp[toff[lev] * nv + t]) {
+                    okt = 0;
+                }
+            }
+        }
+        free_module_differential_data(free, &dlen, &dexp, &dcomp, &dcf);
+        RES_CHECK(dlen == NULL && dexp == NULL && dcomp == NULL
+                && dcf == NULL, "releasing a differential clears the "
+                "caller's pointers");
+    }
+    RES_CHECK(okt, descending
+            ? "every differential matches the one shot entry point term for "
+              "term, asked for from the top down"
+            : "every differential matches the one shot entry point term for "
+              "term");
+
+    /* asking again for one already computed changes nothing */
+    if (r.nlv > 1) {
+        int32_t *dlen = NULL, *dexp = NULL, *dcomp = NULL;
+        void *dcf = NULL;
+        const int64_t again = res_comp_differential(malloc, c, 1,
+                &dlen, &dexp, &dcomp, &dcf);
+        int oka = again == toff[2] - toff[1];
+        for (t = 0; t < again && oka; ++t) {
+            if (dcomp[t] != r.dcomp[t]
+                    || ((const int32_t *)dcf)[t] != r.dcf[t]) {
+                oka = 0;
+            }
+        }
+        RES_CHECK(oka, "asking twice for the same differential gives the "
+                "same answer");
+        free_module_differential_data(free, &dlen, &dexp, &dcomp, &dcf);
+    }
+
+    RES_CHECK(res_comp_differential(malloc, c, 0, NULL, NULL, NULL, NULL)
+            == 0, "there is no differential at level zero");
+
+    free(coff);
+    free(toff);
+    res_comp_free(&c);
+    RES_CHECK(c == NULL, "releasing the handle clears the caller's pointer");
+    res_free_resolution(&r);
+}
+
+static void res_test_comp_koszul(
+        void
+        )
+{
+    const int32_t lens[3]  = {1, 1, 1};
+    const int32_t exps[9]  = {1,0,0,  0,1,0,  0,0,1};
+    const int32_t cfs[3]   = {1, 1, 1};
+    const int32_t comps[3] = {1, 1, 1};
+
+    res_check_comp("the handle resolves the Koszul complex",
+            lens, exps, comps, cfs, NULL, 3, 1, 3, 0, 0);
+    res_check_comp("the Koszul complex, from the top down",
+            lens, exps, comps, cfs, NULL, 3, 1, 3, 0, 1);
+}
+
+static void res_test_comp_twisted_cubic(
+        void
+        )
+{
+    /* y^2-xz, yz-xw, z^2-yw in x,y,z,w */
+    const int32_t lens[3]   = {2, 2, 2};
+    const int32_t exps[24]  = {
+        0,2,0,0,  1,0,1,0,
+        0,1,1,0,  1,0,0,1,
+        0,0,2,0,  0,1,0,1};
+    const int32_t cfs[6]    = {1, RES_FC-1, 1, RES_FC-1, 1, RES_FC-1};
+    const int32_t comps[6]  = {1, 1, 1, 1, 1, 1};
+
+    res_check_comp("the handle resolves the twisted cubic",
+            lens, exps, comps, cfs, NULL, 4, 1, 3, 0, 0);
+    res_check_comp("the twisted cubic, from the top down",
+            lens, exps, comps, cfs, NULL, 4, 1, 3, 0, 1);
+}
+
+/* A frame strictly larger than the minimal resolution, so the levels
+ * really do have work to do, and one that runs past nv. */
+static void res_test_comp_nonminimal(
+        void
+        )
+{
+    /* z, y^2, x^2 y, x^3 in x,y,z: the frame is 1,4,6,4,1 */
+    const int32_t lens[4]   = {1, 1, 1, 1};
+    const int32_t exps[12]  = {0,0,1,  0,2,0,  2,1,0,  3,0,0};
+    const int32_t cfs[4]    = {1, 1, 1, 1};
+    const int32_t comps[4]  = {1, 1, 1, 1};
+
+    res_check_comp("the handle resolves a frame that runs past nv",
+            lens, exps, comps, cfs, NULL, 3, 1, 4, 0, 0);
+    res_check_comp("a frame that runs past nv, from the top down",
+            lens, exps, comps, cfs, NULL, 3, 1, 4, 0, 1);
+}
+
+static void res_test_comp_module(
+        void
+        )
+{
+    /* coker {{x2,y2},{z,w}}: a rank two ambient free module that is
+     * homogeneous only because the second row sits in degree one, so
+     * components and row degrees both have to reach the handle */
+    const int32_t lens[2]   = {2, 2};
+    const int32_t exps[16]  = {
+        2,0,0,0,  0,0,1,0,
+        0,2,0,0,  0,0,0,1};
+    const int32_t cfs[4]    = {1, 1, 1, 1};
+    const int32_t comps[4]  = {1, 2, 1, 2};
+    const int32_t rd[2]     = {0, 1};
+
+    res_check_comp("the handle resolves a shifted rank two module",
+            lens, exps, comps, cfs, rd, 4, 2, 2, 0, 0);
+    res_check_comp("a shifted rank two module, from the top down",
+            lens, exps, comps, cfs, rd, 4, 2, 2, 0, 1);
+}
+
+static void res_test_comp_degshift_and_truncation(
+        void
+        )
+{
+    /* the catalecticant cokernel, whose frame is 2,6,5,1, with every row
+     * degree pushed up by three so that the normalization has something
+     * to report */
+    const int32_t lens[3]  = {2, 2, 2};
+    const int32_t exps[24] = {
+        1,0,0,0,  0,1,0,0,
+        0,1,0,0,  0,0,1,0,
+        0,0,1,0,  0,0,0,1};
+    int32_t cfs[6]         = {1, 1, 1, 1, 1, 1};
+    const int32_t comps[6] = {1, 2, 1, 2, 1, 2};
+    const int32_t rd[2]    = {3, 3};
+
+    res_comp_t *c = res_comp_new(lens, exps, comps, cfs, rd, RES_FC, 0,
+            RES_STRATEGY(RES_MORD_POT), NULL, 4, 2, 3, 0, 12, 1, 0, 2, 0);
+    RES_CHECK(c != NULL, "the handle takes shifted row degrees");
+    if (c == NULL) {
+        return;
+    }
+    RES_CHECK(res_comp_degshift(c) == 3,
+            "the handle reports the shift it normalized the row degrees by");
+    RES_CHECK(res_comp_is_complete(c),
+            "a frame with no ceiling on it ends on its own");
+    const int32_t full = res_comp_nlevels(c);
+    RES_CHECK(full == 4 && res_comp_rank(c, 1) == 6,
+            "the handle's frame is the catalecticant's 2,6,5,1");
+    res_comp_free(&c);
+
+    /* the same input, cut off */
+    int32_t cfs2[6] = {1, 1, 1, 1, 1, 1};
+    c = res_comp_new(lens, exps, comps, cfs2, rd, RES_FC, 0, RES_STRATEGY(RES_MORD_POT), NULL,
+            4, 2, 3, 2, 12, 1, 0, 2, 0);
+    RES_CHECK(c != NULL && res_comp_nlevels(c) == 3,
+            "max_level truncates the handle's frame");
+    RES_CHECK(c != NULL && full > 3 && !res_comp_is_complete(c),
+            "a cut off frame does not report itself as complete");
+    if (c != NULL) {
+        int32_t *dlen = NULL, *dexp = NULL, *dcomp = NULL;
+        void *dcf = NULL;
+        RES_CHECK(res_comp_differential(malloc, c, 2, &dlen, &dexp,
+                    &dcomp, &dcf) > 0,
+                "the top level of a truncated handle still differentiates");
+        free_module_differential_data(free, &dlen, &dexp, &dcomp, &dcf);
+        RES_CHECK(res_comp_differential(malloc, c, 3, &dlen, &dexp,
+                    &dcomp, &dcf) == 0,
+                "past the truncation there is no differential to ask for");
+        RES_CHECK(dlen == NULL && dcf == NULL,
+                "a refused differential allocates nothing");
+    }
+    res_comp_free(&c);
+}
+
+static void res_test_comp_rejects_bad_input(
+        void
+        )
+{
+    int32_t cfs[3]         = {1, 1, 1};
+    const int32_t lens[3]  = {1, 1, 1};
+    const int32_t exps[9]  = {1,0,0,  0,1,0,  0,0,1};
+    const int32_t comps[3] = {1, 1, 1};
+
+    RES_CHECK(res_comp_new(lens, exps, comps, cfs, NULL, RES_FC, 0,
+                RES_STRATEGY(RES_MORD_SCHREYER), NULL,
+                3, 1, 3, 0, 12, 1, 0, 2, 0) == NULL,
+            "the handle refuses the Schreyer order as a base");
+    res_strat_t bad = res_strat_default();
+    bad.pos = 42;
+    RES_CHECK(res_comp_new(lens, exps, comps, cfs, NULL, RES_FC, 0,
+                &bad, NULL, 3, 1, 3, 0, 12, 1, 0, 2, 0) == NULL,
+            "the handle refuses an unknown component direction");
+    bad = res_strat_default();
+    bad.lift = 42;
+    RES_CHECK(res_comp_new(lens, exps, comps, cfs, NULL, RES_FC, 0,
+                &bad, NULL, 3, 1, 3, 0, 12, 1, 0, 2, 0) == NULL,
+            "the handle refuses an unknown lift");
+    RES_CHECK(res_comp_new(lens, exps, comps, cfs, NULL, RES_FC, 0,
+                RES_STRATEGY(RES_MORD_POT), NULL, 3, 1, 3, -1, 12, 1, 0, 2, 0) == NULL,
+            "the handle refuses a negative truncation level");
+
+    /* x + y^2 is not homogeneous, so it has no graded resolution */
+    int32_t icfs[2]         = {1, 1};
+    const int32_t ilens[1]  = {2};
+    const int32_t iexps[6]  = {1,0,0,  0,2,0};
+    const int32_t icomps[2] = {1, 1};
+    RES_CHECK(res_comp_new(ilens, iexps, icomps, icfs, NULL, RES_FC, 0,
+                RES_STRATEGY(RES_MORD_POT), NULL, 3, 1, 1, 0, 12, 1, 0, 2, 0) == NULL,
+            "the handle refuses inhomogeneous input");
+
+    res_comp_t *nc = NULL;
+    res_comp_free(&nc);
+    RES_CHECK(res_comp_nlevels(NULL) == 0 && res_comp_rank(NULL, 0) == -1
+            && res_comp_degrees(NULL, 0, NULL) != 0,
+            "every query of a null handle is answered rather than crashing");
+}
+
 /* --------------------------------------------------------------------- *
  *  Strategies
  *
@@ -1128,6 +1626,14 @@ int main(void)
     res_test_resolution_truncation();
     res_test_resolution_matches_frame();
     res_test_resolution_rejects_bad_input();
+    res_test_output_allocation_failure();
+    res_test_comp_koszul();
+    res_test_comp_twisted_cubic();
+    res_test_comp_nonminimal();
+    res_test_comp_module();
+    res_test_comp_degshift_and_truncation();
+    res_test_comp_rejects_bad_input();
+    res_test_comp_multidegrees();
     res_test_strategy_names();
     res_test_strategies();
     res_test_automatic_order();

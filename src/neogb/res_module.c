@@ -2492,3 +2492,400 @@ cleanup:
     module_input_clear(&mi);
     return nelts;
 }
+
+/* --------------------------------------------------------------------- *
+ *  A resolution kept alive
+ *
+ *  Everything the one shot entry points do in a single call, split at the
+ *  one place the work naturally divides: the frame, which is
+ *  combinatorial and answers every question about the shape of the
+ *  resolution, and the differential, which is where the field arithmetic
+ *  is and which nobody should pay for until they ask for a matrix.
+ *
+ *  The Gröbner basis does not survive res_comp_new.  Level 1 of the
+ *  differential is the only thing that ever reads it -- res_frame_init
+ *  takes the lead terms and res_diff_init the coefficients -- so both run
+ *  eagerly and the basis and its hash table are released before the handle
+ *  is returned.  res_diff_init is O(the basis) and buys the caller the
+ *  right to hold a large resolution without also holding the Gröbner basis
+ *  it came from, which for the inputs this interface exists for is the
+ *  bigger of the two.
+ * --------------------------------------------------------------------- */
+
+struct res_comp_t
+{
+    res_dgrp_t  *grp;
+    res_frame_t *f;
+    res_diff_t  *rd;   /* NULL when there is no level to differentiate */
+    int32_t      mdegshift[RES_MTAB_MAXLEN];
+};
+
+void res_comp_free(
+        res_comp_t **cp
+        )
+{
+    res_comp_t *c = *cp;
+
+    if (c == NULL) {
+        return;
+    }
+    res_diff_free(&c->rd);
+    res_frame_free(&c->f);
+    res_dgrp_free(&c->grp);
+    free(c);
+    *cp = NULL;
+}
+
+res_comp_t *res_comp_new(
+        const int32_t *lens,
+        const int32_t *exps,
+        const int32_t *comps,
+        const void *cfs,
+        const int32_t *row_degs,
+        const uint32_t field_char,
+        const int32_t mon_order,
+        const res_strat_t * const strat,
+        const res_grading_t * const grading,
+        const int32_t nr_vars,
+        const int32_t nr_rows,
+        const int32_t nr_gens,
+        const int32_t max_level,
+        const int32_t ht_size,
+        const int32_t nr_threads,
+        const int32_t max_nr_pairs,
+        const int32_t la_option,
+        const int32_t info_level
+        )
+{
+    module_input_t mi;
+    res_comp_t *c = NULL;
+
+    memset(&mi, 0, sizeof(module_input_t));
+
+    if (max_level < 0) {
+        fprintf(ERRSTREAM, "A negative truncation level makes no sense.\n");
+        return NULL;
+    }
+
+    /* reduced, as for the frame: the lead terms have to be the minimal
+     * generators of the module of lead terms */
+    if (module_gb_from_input(&mi, lens, exps, comps, cfs, row_degs,
+                field_char, mon_order, NULL, strat, 1 /* a resolution follows */,
+                grading, NULL, NULL, NULL, 0, nr_vars, nr_rows,
+                nr_gens, ht_size, nr_threads, max_nr_pairs, la_option,
+                1 /* reduce */, info_level)) {
+        return NULL;
+    }
+
+    ht_t * const bht = mi.gb->ht;
+
+    if (!module_input_is_graded(&mi)) {
+        goto cleanup;
+    }
+
+    c = (res_comp_t *)calloc(1, sizeof(res_comp_t));
+    if (c == NULL) {
+        goto cleanup;
+    }
+    memcpy(c->mdegshift, mi.degshift,
+            (unsigned long)mi.grp->len * sizeof(int32_t));
+
+    /* The grading group outlives the Gröbner basis: the frame holds a
+     * pointer to it and every multidegree the handle reports is a view
+     * into a pool it owns, so it moves from mi into the handle here
+     * rather than being freed with the rest of the input. */
+    c->grp   = mi.grp;
+    mi.grp   = NULL;
+
+    c->f = res_frame_new(c->grp, mi.st, max_level);
+    if (c->f == NULL) {
+        fprintf(ERRSTREAM, "Could not set up the Schreyer frame.\n");
+        goto cleanup;
+    }
+
+    if (res_frame_init(c->f, mi.gb, bht, mi.rowmd)) {
+        goto cleanup;
+    }
+    if (res_frame_complete(c->f) < 0 || res_frame_verify(c->f)) {
+        goto cleanup;
+    }
+
+    /* A frame with only level 0 has nothing to differentiate; that is the
+     * zero submodule, and a legitimate answer rather than a failure. */
+    if (c->f->nlv >= 2) {
+        c->rd = res_diff_new(c->f, mi.st->fc);
+        if (c->rd == NULL) {
+            fprintf(ERRSTREAM, "Could not set up the differential.\n");
+            goto cleanup;
+        }
+        if (res_diff_init(c->rd, mi.gb, bht, mi.st)) {
+            goto cleanup;
+        }
+    }
+
+    module_input_clear(&mi);
+
+    return c;
+
+cleanup:
+    res_comp_free(&c);
+    module_input_clear(&mi);
+
+    return NULL;
+}
+
+int32_t res_comp_nlevels(
+        const res_comp_t * const c
+        )
+{
+    if (c == NULL || c->f == NULL || c->f->bad) {
+        return 0;
+    }
+
+    return (int32_t)c->f->nlv;
+}
+
+int32_t res_comp_degshift(
+        const res_comp_t * const c
+        )
+{
+    if (c == NULL) {
+        return 0;
+    }
+    const __int128 shift = res_heft_dot(c->grp, c->mdegshift);
+    if (shift < INT32_MIN || shift > INT32_MAX) {
+        fprintf(ERRSTREAM, "The resolution degree shift exceeds int32_t.\n");
+        return 0;
+    }
+    return (int32_t)shift;
+}
+
+int res_comp_is_complete(
+        const res_comp_t * const c
+        )
+{
+    if (c == NULL || c->f == NULL) {
+        return 0;
+    }
+
+    return res_frame_is_complete(c->f);
+}
+
+int32_t res_comp_rank(
+        const res_comp_t * const c,
+        const int32_t level
+        )
+{
+    const int32_t nlv = res_comp_nlevels(c);
+
+    if (level < 0 || level >= nlv) {
+        return -1;
+    }
+
+    return (int32_t)c->f->lv[level].ld;
+}
+
+int res_comp_degrees(
+        const res_comp_t * const c,
+        const int32_t level,
+        int32_t *degs
+        )
+{
+    len_t k;
+    const int32_t rk = res_comp_rank(c, level);
+
+    if (rk < 0 || degs == NULL) {
+        return 1;
+    }
+    for (k = 0; k < (len_t)rk; ++k) {
+        degs[k] = (int32_t)c->f->lv[level].elts[k].hdeg;
+    }
+
+    return 0;
+}
+
+int32_t res_comp_glen(
+        const res_comp_t * const c
+        )
+{
+    if (c == NULL || c->grp == NULL) {
+        return 0;
+    }
+
+    return (int32_t)c->grp->len;
+}
+
+int res_comp_multidegrees(
+        const res_comp_t * const c,
+        const int32_t level,
+        int32_t *mdegs
+        )
+{
+    len_t k;
+    const int32_t rk = res_comp_rank(c, level);
+
+    if (rk < 0 || mdegs == NULL) {
+        return 1;
+    }
+
+    const res_level_t * const lv = c->f->lv + level;
+    const len_t glen = c->grp->len;
+
+    for (k = 0; k < (len_t)rk; ++k) {
+        const res_deg_t d = res_dpool_at(lv->degs, k);
+        memcpy(mdegs + (int64_t)k * glen, d.e,
+                (unsigned long)glen * sizeof(int32_t));
+    }
+
+    return 0;
+}
+
+int res_comp_multidegshift(
+        const res_comp_t * const c,
+        int32_t *shift
+        )
+{
+    if (c == NULL || c->grp == NULL || shift == NULL) {
+        return 1;
+    }
+    memcpy(shift, c->mdegshift,
+            (unsigned long)c->grp->len * sizeof(int32_t));
+
+    return 0;
+}
+
+void free_module_differential_data(
+        void (*freep) (void *),
+        int32_t **dlen,
+        int32_t **dexp,
+        int32_t **dcomp,
+        void **dcf
+        )
+{
+    if (dlen != NULL && *dlen != NULL) {
+        (*freep)(*dlen);
+        *dlen = NULL;
+    }
+    if (dexp != NULL && *dexp != NULL) {
+        (*freep)(*dexp);
+        *dexp = NULL;
+    }
+    if (dcomp != NULL && *dcomp != NULL) {
+        (*freep)(*dcomp);
+        *dcomp = NULL;
+    }
+    if (dcf != NULL && *dcf != NULL) {
+        (*freep)(*dcf);
+        *dcf = NULL;
+    }
+}
+
+int64_t res_comp_differential(
+        void *(*mallocp) (size_t),
+        res_comp_t *c,
+        const int32_t level,
+        int32_t **dlen,
+        int32_t **dexp,
+        int32_t **dcomp,
+        void **dcf
+        )
+{
+    len_t k;
+    int64_t nterms = 0;
+
+    if (dlen == NULL || dexp == NULL || dcomp == NULL || dcf == NULL) {
+        return 0;
+    }
+    *dlen  = NULL;
+    *dexp  = NULL;
+    *dcomp = NULL;
+    *dcf   = NULL;
+
+    const int32_t rk = res_comp_rank(c, level);
+    if (rk < 0 || level < 1) {
+        fprintf(ERRSTREAM, "There is no differential at level %d; the "
+                "resolution has levels 0 to %d.\n",
+                level, res_comp_nlevels(c) - 1);
+        return 0;
+    }
+    if (c->rd == NULL || c->rd->bad) {
+        fprintf(ERRSTREAM, "The differential is unusable.\n");
+        return 0;
+    }
+
+    /* the prefix below this level, once; already computed levels cost
+     * nothing */
+    if (res_diff_compute_thru(c->rd, (len_t)level)) {
+        fprintf(ERRSTREAM, "Could not compute the differential up to "
+                "level %d.\n", level);
+        return 0;
+    }
+    if (res_diff_verify(c->rd, 0)) {
+        fprintf(ERRSTREAM, "The computed differential is not a complex.\n");
+        return 0;
+    }
+
+    const len_t nv = c->f->ht->nv;
+
+    for (k = 0; k < (len_t)rk; ++k) {
+        nterms += (int64_t)c->rd->d[level][k].len;
+    }
+    if (nterms > (int64_t)INT32_MAX / (nv > 0 ? (int64_t)nv : 1)) {
+        fprintf(ERRSTREAM,
+                "The differential is too large to store in flat arrays.\n");
+        return 0;
+    }
+
+    const size_t nt = (size_t)(nterms > 0 ? nterms : 1);
+    const size_t sizes[4] = {
+        (size_t)(rk > 0 ? rk : 1) * sizeof(int32_t),
+        nt * (size_t)nv * sizeof(int32_t),
+        nt * sizeof(int32_t),
+        nt * sizeof(int32_t)
+    };
+    void *arrays[4] = {NULL};
+    const int alloc_failed = module_alloc_arrays(mallocp, 4, sizes, arrays);
+    int32_t *dl = *dlen  = arrays[0];
+    int32_t *de = *dexp  = arrays[1];
+    int32_t *dc = *dcomp = arrays[2];
+    int32_t *cf = *dcf   = arrays[3];
+    if (alloc_failed) {
+        return 0;
+    }
+
+    export_differential_columns(c->rd, (len_t)level, dl, de, dc, cf);
+
+    return nterms;
+}
+
+int64_t res_comp_betti(
+        void *(*mallocp) (size_t),
+        res_comp_t *c,
+        int32_t *nlevels,
+        int32_t *maxdeg,
+        int32_t *degshift,
+        int32_t **betti,
+        int32_t **hilbnum,
+        int32_t *pdim,
+        int32_t *reg,
+        int32_t *dimension,
+        int64_t *degree,
+        res_mtable_t *mtab,
+        const int32_t max_level,
+        const int32_t minimal,
+        const int32_t verify
+        )
+{
+    const module_betti_output_t out = {
+        mallocp, nlevels, maxdeg, degshift, betti, hilbnum,
+        pdim, reg, dimension, degree, mtab
+    };
+    module_betti_reset(&out);
+    if (max_level < 0 || res_comp_nlevels(c) == 0) {
+        fprintf(ERRSTREAM, "The Betti query needs a usable handle and a "
+                "nonnegative truncation level.\n");
+        return 0;
+    }
+    return module_betti_from_frame(&out, c->f, &c->rd, NULL, c->mdegshift,
+            max_level, minimal, verify);
+}

@@ -752,6 +752,202 @@ void free_module_betti_result_data(
         int32_t **hilbnum
         );
 
+/* --------------------------------------------------------------------- *
+ *  A resolution kept alive: ranks now, differentials on demand
+ *
+ *  export_module_resolution is a single shot -- it resolves everything and
+ *  hands back the whole complex in flat arrays.  That is the wrong shape
+ *  for a caller that wants to look at a large resolution before deciding
+ *  what to materialize, which is what Macaulay2 does: rawResolutionGetFree
+ *  asks only for the rank and the degrees of F_i, and rawResolutionGetMatrix
+ *  asks for one differential at a time, each of them possibly much later.
+ *
+ *  res_comp_t is that computation, kept across calls.  res_comp_new runs
+ *  the module Gröbner basis and builds the whole Schreyer frame, which is
+ *  combinatorial -- no field arithmetic happens past the Gröbner basis --
+ *  and so answers every question about the shape of the resolution
+ *  immediately.  The differential is filled in only when asked for, one
+ *  request at a time, and remembered.
+ *
+ *  The complex reported is the *nonminimal* one, exactly as with
+ *  export_module_resolution: the ranks are the frame ranks, not the
+ *  minimal Betti numbers, and there is no level past which the frame is
+ *  known to be empty. Use res_comp_betti to query minimal Betti numbers
+ *  or Hilbert invariants from the same computation.
+ *
+ *  Level 0 is the ambient free module R^nr_rows, level 1 the Gröbner basis
+ *  of the submodule -- not the input generators, which msolve does not
+ *  keep a change of basis to -- and level i+1 the Schreyer syzygies of
+ *  level i.
+ *
+ *  The differential is only ever computed as a prefix: asking for D_i
+ *  computes D_2 ... D_i, because the block at level i in degree d reduces
+ *  against level i-1 in degrees up to and including d.  Asking for them
+ *  out of order is allowed and costs the same as asking in order; asking
+ *  for one already computed costs nothing.
+ *
+ *  Ownership: res_comp_new returns a handle the caller owns and must
+ *  release with res_comp_free. The Gröbner basis and its hash table are
+ *  released inside res_comp_new, once level 1 of the differential has been
+ *  read off them; what the handle holds afterwards is the frame, its own
+ *  ring hash table, and whatever differential has been asked for.
+ * --------------------------------------------------------------------- */
+
+typedef struct res_comp_t res_comp_t;
+
+/* Takes exactly the input of export_module_f4, plus max_level, which
+ * truncates the frame at that level; pass 0 for no ceiling.  Returns NULL
+ * on failure, reporting the reason on stderr, exactly as the export_module
+ * entry points do. */
+res_comp_t *res_comp_new(
+        const int32_t *lens,
+        const int32_t *exps,
+        const int32_t *comps,
+        const void *cfs,
+        const int32_t *row_degs, /* may be NULL */
+        const uint32_t field_char,
+        const int32_t mon_order,
+        const res_strat_t *strat,     /* NULL means the default  */
+        const res_grading_t *grading, /* NULL means the standard */
+        const int32_t nr_vars,
+        const int32_t nr_rows,
+        const int32_t nr_gens,
+        const int32_t max_level,
+        const int32_t ht_size,
+        const int32_t nr_threads,
+        const int32_t max_nr_pairs,
+        const int32_t la_option,
+        const int32_t info_level
+        );
+
+void res_comp_free(
+        res_comp_t **cp
+        );
+
+/* The number of levels the frame has, so the free modules are F_0 to
+ * F_{nlevels-1} and the differentials D_1 to D_{nlevels-1}.  0 if the
+ * handle is unusable. */
+int32_t res_comp_nlevels(
+        const res_comp_t * const c
+        );
+
+/* Heft of the shift subtracted from the input rows. Returns zero for a
+ * null handle or when the heft is outside int32_t. res_comp_multidegshift
+ * gives the full shift in the caller's coordinates. */
+int32_t res_comp_degshift(
+        const res_comp_t * const c
+        );
+
+/* Whether the frame ended on its own rather than being cut off at
+ * max_level.  A truncated resolution is still exact everywhere it is
+ * reported; it just does not end. */
+int res_comp_is_complete(
+        const res_comp_t * const c
+        );
+
+/* The rank of F_level, or -1 if level is out of range. */
+int32_t res_comp_rank(
+        const res_comp_t * const c,
+        const int32_t level
+        );
+
+/* The degrees of the generators of F_level, res_comp_rank(c, level)
+ * entries, written into degs, which the caller supplies.  Returns 0 on
+ * success.  Needs no field arithmetic: this is the frame. */
+int res_comp_degrees(
+        const res_comp_t * const c,
+        const int32_t level,
+        int32_t *degs
+        );
+
+/* The number of int32 slots one multidegree occupies here, so 1 under the
+ * standard grading.  0 if the handle is unusable. */
+int32_t res_comp_glen(
+        const res_comp_t * const c
+        );
+
+/* The multidegrees of the generators of F_level, res_comp_glen(c) entries
+ * each and res_comp_rank(c, level) of them, written into mdegs.  These are
+ * the shifted degrees, exactly as res_comp_degrees reports the shifted
+ * heft degree; res_comp_multidegshift is the shift.  Returns 0 on success. */
+int res_comp_multidegrees(
+        const res_comp_t * const c,
+        const int32_t level,
+        int32_t *mdegs
+        );
+
+/* The multidegree that was subtracted from every row degree, res_comp_glen
+ * entries written into shift.  Its heft is res_comp_degshift. */
+int res_comp_multidegshift(
+        const res_comp_t * const c,
+        int32_t *shift
+        );
+
+/* D_level, as one column per generator of F_level in the flat layout
+ * export_module_resolution uses:
+ *
+ *   dlen   one entry per generator of F_level, the number of terms
+ *   dexp   nr_vars exponents per term, concatenated column by column
+ *   dcomp  one entry per term, the 1-based generator of F_{level-1} it
+ *          sits in
+ *   dcf    one int32_t coefficient per term
+ *
+ * Computes whatever is missing below level as well, and remembers all of
+ * it.  The four arrays are allocated with mallocp and are released by
+ * free_module_differential_data; the handle keeps its own copy and stays
+ * usable.  Returns the number of terms, or 0 on failure. If mallocp
+ * fails, the caller must release any non-NULL output arrays with its
+ * deallocator.  D_level of a zero F_level is 0 terms and is
+ * reported as a failure only if level itself is out of range, so check
+ * res_comp_rank first. */
+int64_t res_comp_differential(
+        void *(*mallocp) (size_t),
+        res_comp_t *c,
+        const int32_t level,
+        int32_t **dlen,
+        int32_t **dexp,
+        int32_t **dcomp,
+        void **dcf
+        );
+
+void free_module_differential_data(
+        void (*freep) (void *),
+        int32_t **dlen,
+        int32_t **dexp,
+        int32_t **dcomp,
+        void **dcf
+        );
+
+/* Query Betti numbers and invariants with the outputs and options of
+ * export_module_betti. The handle computes and retains any differential
+ * levels needed beyond its current prefix. Outputs have their own
+ * storage and use the same allocation and release functions as the
+ * one-shot call, including partially allocated arrays on failure.
+ *
+ * Pass max_level = 0 for a complete table, or a positive ceiling to
+ * report levels through that ceiling. On a bounded handle, the frame
+ * must cover the requested levels. A minimal table also requires the
+ * next frame level if the handle is incomplete. Hilbert and projective
+ * invariants require a complete table. The return value is the number
+ * of frame elements used, including any extra level, or 0 on failure. */
+int64_t res_comp_betti(
+        void *(*mallocp) (size_t),
+        res_comp_t *c,
+        int32_t *nlevels,
+        int32_t *maxdeg,
+        int32_t *degshift,
+        int32_t **betti,
+        int32_t **hilbnum,
+        int32_t *pdim,
+        int32_t *reg,
+        int32_t *dimension,
+        int64_t *degree,
+        res_mtable_t *mtab,
+        const int32_t max_level,
+        const int32_t minimal,
+        const int32_t verify
+        );
+
 #ifdef __cplusplus
 }
 #endif
