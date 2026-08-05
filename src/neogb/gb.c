@@ -55,6 +55,7 @@
 #include "f4.c"       /* implemenation of f4 algorithm */
 #include "res_frame.c"   /* Schreyer frame construction */
 #include "res_diff.c"    /* nonminimal differential of the frame */
+#include "res_betti.c"   /* rank extraction, Betti tables, Hilbert numerator */
 #include "res_module.c"  /* Groebner bases of submodules of a free module */
 #include "res_input.c"   /* bounded resolutions of input presentations */
 #include "multi.c"    /* applying traces at several primes at once */

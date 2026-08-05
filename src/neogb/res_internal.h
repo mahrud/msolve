@@ -544,6 +544,141 @@ int res_diff_verify(
         const int deep
         );
 
+/* --------------------------------------------------------------------- *
+ *  Minimal Betti numbers, by rank extraction
+ *
+ *  The frame gives the ranks of a *nonminimal* resolution.  The minimal
+ *  ones come from it without ever building the minimal complex: for each
+ *  level i and degree d let (d_i)_d be the part of the differential whose
+ *  ring monomial is 1, a plain scalar matrix over F_p from the generators
+ *  of F_i in degree d to those of F_{i-1} in degree d.  Then
+ *
+ *      beta_{i,d} = frame_{i,d} - rank (d_i)_d - rank (d_{i+1})_d,
+ *
+ *  because a constant entry of the differential cancels one generator
+ *  against one generator one level down, and the ranks count how many such
+ *  cancellations are independent.  Only ranks are ever needed -- no back
+ *  substitution, no minimalized complex -- which is what makes this
+ *  dramatically cheaper than resolving and then pruning.
+ *
+ *  The blocks are mutually independent across (i, d) and dense-ish, which
+ *  is what makes them the natural device offload target.
+ *
+ *  The Hilbert numerator is cheaper again.  Writing the Hilbert series of
+ *  the resolved module as K(t) / product_j (1-t^w_j), the numerator K is
+ *
+ *      K_d = sum_i (-1)^i beta_{i,d} = sum_i (-1)^i frame_{i,d},
+ *
+ *  the two agreeing because the rank corrections telescope away.  So K
+ *  needs no field arithmetic beyond the Gröbner basis: the frame alone
+ *  determines it, and res_betti_new fills it in without ever looking at a
+ *  differential.  This is Macaulay2's poincare, up to the degree shift
+ *  applied to row_degs.  It is only correct for a *complete* frame, since
+ *  a truncated one is missing the tail of the alternating sum.
+ * --------------------------------------------------------------------- */
+
+/*  Under a grading by Z^r (+) torsion every table here exists twice.
+ *
+ *  The *heft* tables -- frame, rank, betti, hilb -- are indexed by the
+ *  single integer heft . a that schedules the computation, and are what a
+ *  caller that does not care about the finer grading reads.  They remain
+ *  correct under any grading: a heft class is a disjoint union of
+ *  multidegree classes, the differential is multihomogeneous so its scalar
+ *  part is block diagonal with respect to them, and ranks therefore add.
+ *
+ *  The *multigraded* tables -- mframe, mrank, mbetti, mhilb -- are indexed
+ *  by bucket, mdegs listing the distinct multidegrees in the group's own
+ *  order.  Under the standard grading the two indexings coincide and the
+ *  multigraded tables are a permutation of the heft ones.
+ *
+ *  Rank extraction always runs on the *finer* blocks and sums up, which is
+ *  not a compromise but a strict improvement: the blocks are smaller, so
+ *  the elimination is cheaper. The exporter can use those blocks to
+ *  compute the heft ranks without allocating the multigraded tables. */
+
+typedef struct res_betti_t res_betti_t;
+struct res_betti_t
+{
+    const res_frame_t *f;  /* not owned                                  */
+    len_t    nlv;          /* levels, so 0 <= i < nlv                    */
+    deg_t    maxdeg;       /* largest heft degree, so 0 <= d <= maxdeg   */
+    int32_t *frame;        /* nlv*(maxdeg+1), the nonminimal ranks       */
+    int32_t *rank;         /* nlv*(maxdeg+1), rank of the scalar part of
+                            * d_i in degree d; row 0 is zero, there
+                            * being no d_0                               */
+    int32_t *betti;        /* nlv*(maxdeg+1) minimal Betti numbers, but
+                            * a copy of frame until res_betti_minimalize
+                            * has run                                    */
+    int32_t *hilb;         /* maxdeg+1 Hilbert numerator coefficients    */
+
+    hl_t     ndeg;         /* distinct multidegrees, so 0 <= u < ndeg    */
+    int32_t *mdegs;        /* ndeg*grp->len, in the group's own order    */
+    deg_t   *mheft;        /* ndeg, the heft degree of each bucket       */
+    int32_t *mframe;       /* nlv*ndeg                                   */
+    int32_t *mrank;        /* nlv*ndeg                                   */
+    int32_t *mbetti;       /* nlv*ndeg                                   */
+    int32_t *mhilb;        /* ndeg                                       */
+    hl_t   **bkt;          /* bkt[i][k] is the bucket of frame element
+                            * (i,k); this is the blocking rank extraction
+                            * runs on, kept rather than rebuilt          */
+
+    int      bad;
+};
+
+/* Tabulates the frame ranks through nlv - 1 and the Hilbert numerator.
+ * These levels must cover the whole frame for the numerator to be exact.
+ * Set compute_ranks for rank extraction and multigraded for multidegree tables. */
+res_betti_t *res_betti_new(
+        const res_frame_t * const f,
+        const len_t nlv,
+        const int compute_ranks,
+        const int multigraded
+        );
+
+void res_betti_free(
+        res_betti_t **bp
+        );
+
+/* For a table initialized with compute_ranks, returns zero if no
+ * adjacent levels share a multidegree and all scalar parts vanish. */
+int res_betti_has_scalar_blocks(
+        const res_betti_t * const b
+        );
+
+/* Extracts the ranks of the scalar parts of rd and turns the frame ranks
+ * into minimal Betti numbers.  rd must be the differential of the very
+ * frame the table was built from.  Returns 0 on success. */
+int res_betti_minimalize(
+        res_betti_t *b,
+        const res_diff_t * const rd
+        );
+
+/* Projective dimension and Castelnuovo-Mumford regularity, the largest i
+ * and the largest d - i carrying a nonzero entry.  Both are -1 for the
+ * zero module, and both are upper bounds rather than the real thing until
+ * res_betti_minimalize has run. */
+int32_t res_betti_pdim(
+        const res_betti_t * const b
+        );
+
+int32_t res_betti_reg(
+        const res_betti_t * const b
+        );
+
+/* Krull dimension and degree (multiplicity) from a Hilbert numerator of
+ * len coefficients over nv variables: writing num(t) = (1-t)^c * G(t) with
+ * G(1) != 0, the dimension is nv - c and the degree is G(1).  Both are
+ * unaffected by the degree shift, which only multiplies num by a power of
+ * t.  The zero module reports dimension -1 and degree 0.  Either output
+ * may be NULL.  Returns 0 on success. */
+int res_hilbert_invariants(
+        const int32_t * const num,
+        const len_t len,
+        const len_t nv,
+        int32_t *dim,
+        int64_t *degree
+        );
+
 #ifdef __cplusplus
 }
 #endif

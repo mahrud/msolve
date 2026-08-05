@@ -50,6 +50,7 @@ EXTRA_DIST	=		basis.h \
 								order.c \
 								res.h \
 								res_internal.h \
+								res_betti.c \
 								res_diff.c \
 								res_frame.c \
 								res_grading.c \
