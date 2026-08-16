@@ -65,6 +65,11 @@ ht_t *initialize_basis_hash_table(
     ht->bvm   = NULL;
     ht->bvl   = 0;
     ht->bvsz  = 0;
+    /* module data, see data.h; st->ncomp == 0 gives a plain ring table
+     * and every module code path stays switched off */
+    ht->ncomp   = st->ncomp;
+    ht->mord    = st->mord;
+    ht->mpos    = st->mpos;
     /* generate map */
     ht->bpv = (len_t)((CHAR_BIT * sizeof(sdm_t)) / (unsigned long)nv);
     if (ht->bpv == 0) {
@@ -80,31 +85,56 @@ ht_t *initialize_basis_hash_table(
     ht->esz   = ht->hsz / 2;
     ht->hmap  = calloc(ht->hsz, sizeof(hi_t));
 
-    if (st->nev == 0) {
-        ht->evl = nv + 1; /* store also degree at first position */
-        ht->ebl = 0;
-        for (i = 1; i <= ht->ndv; ++i) {
-            ht->dv[i-1] = i;
+    /* block layout: one degree slot per block followed by that block's
+     * variable slots, see the exponent vector comment in data.h */
+    ht->nbl = st->bsz != NULL ? (len_t)st->nbl : (st->nev == 0 ? 1 : 2);
+    ht->evl = nv + ht->nbl;
+    ht->bst = (len_t *)calloc((unsigned long)ht->nbl + 1, sizeof(len_t));
+    if (st->bsz != NULL) {
+        for (i = 0; i < ht->nbl; ++i) {
+            ht->bst[i+1] = ht->bst[i] + 1 + (len_t)st->bsz[i];
         }
     } else {
-        ht->evl = nv + 2; /* store also degrees for both blocks, see
-                           * data.h for more on exponent vector structure */
-        ht->ebl = st->nev + 1; /* store also degree at first position */
-        if (st->nev >= ht->ndv) {
-            for (i = 1; i <= ht->ndv; ++i) {
-                ht->dv[i-1] = i;
-            }
-        } else {
-            len_t ctr = 0;
-            for (i = 1; i <= st->nev; ++i) {
-                ht->dv[ctr++] = i;
-            }
-            for (i = ht->ebl+1; i < ht->ndv+2; ++i) {
-                ht->dv[ctr++] = i;
-            }
+        if (st->nev > 0) {
+            ht->bst[1] = (len_t)st->nev + 1;
         }
-
+        ht->bst[ht->nbl] = ht->evl;
     }
+    ht->ebl = ht->nbl == 2 ? ht->bst[1] : 0;
+
+    /* Cache the exponent slots once for division masks and flat I/O. */
+    len_t var = 0;
+    for (len_t b = 0; b < ht->nbl; ++b) {
+        for (len_t slot = ht->bst[b] + 1; slot < ht->bst[b+1]; ++slot) {
+            ht->dv[var++] = slot;
+        }
+    }
+
+    /* append the component slot at the end of the exponent vector; ht->dv
+     * only ever addresses variable slots, so divisor masks are unaffected */
+    if (ht->ncomp > 0) {
+        ht->cpos    = ht->evl;
+        ht->evl     = ht->evl + 1;
+        /* components are 1-based, entry 0 is reserved for ring monomials */
+        ht->cshift  = (deg_t *)calloc(
+                (unsigned long)ht->ncomp + 1, sizeof(deg_t));
+    } else {
+        ht->cpos = 0;
+    }
+
+    /* Variable weights, indexed by exponent slot: degree slots and the
+     * component slot keep weight 0 so that no reader ever picks up a
+     * weight for something that is not a variable.  NULL, the standard
+     * grading, is what every reader takes as "every weight is one"; a
+     * module grading fills this in through the caller instead (res.h). */
+    ht->vwt = NULL;
+    if (st->bwt != NULL) {
+        ht->vwt = (deg_t *)calloc((unsigned long)ht->evl, sizeof(deg_t));
+        for (i = 0; i < nv; ++i) {
+            ht->vwt[ht->dv[i]] = (deg_t)st->bwt[i];
+        }
+    }
+
     /* generate divmask map */
     ht->dm  = (sdm_t *)calloc(
             (unsigned long)(ht->ndv * ht->bpv), sizeof(sdm_t));
@@ -222,11 +252,20 @@ ht_t *copy_hash_table(
             ht->mo      = bht->mo;
             ht->boolean = bht->boolean;
             ht->ebl     = bht->ebl;
+            ht->nbl     = bht->nbl;
+            ht->bst     = bht->bst;
             ht->ndv     = bht->ndv;
             ht->bpv     = bht->bpv;
             ht->dm      = bht->dm;
             ht->rn      = bht->rn;
             ht->dv      = bht->dv;
+            ht->cpos    = bht->cpos;
+            ht->ncomp   = bht->ncomp;
+            ht->mord    = bht->mord;
+            ht->mpos    = bht->mpos;
+            ht->cshift  = bht->cshift;
+            ht->dshift  = bht->dshift;
+            ht->vwt     = bht->vwt;
             ht->bvl     = 0;
             ht->bvsz    = 0;
             free(ht->cl);
@@ -250,8 +289,18 @@ ht_t *copy_hash_table(
     ht->bvsz  = 0;
     ht->evl   = bht->evl;
     ht->ebl   = bht->ebl;
+    ht->nbl   = bht->nbl;
+    ht->bst   = bht->bst;
     ht->hsz   = bht->hsz;
     ht->esz   = bht->esz;
+    /* module data is shared by pointer, exactly like dm/dv/rn below */
+    ht->cpos    = bht->cpos;
+    ht->ncomp   = bht->ncomp;
+    ht->mord    = bht->mord;
+    ht->mpos    = bht->mpos;
+    ht->cshift  = bht->cshift;
+    ht->dshift  = bht->dshift;
+    ht->vwt     = bht->vwt;
 
     ht->hmap  = calloc(ht->hsz, sizeof(hi_t));
     memcpy(ht->hmap, bht->hmap, (unsigned long)ht->hsz * sizeof(hi_t));
@@ -312,6 +361,16 @@ ht_t *initialize_secondary_hash_table(
     ht->bvsz  = 0;
     ht->evl   = bht->evl;
     ht->ebl   = bht->ebl;
+    ht->nbl   = bht->nbl;
+    ht->bst   = bht->bst;
+    /* module data is shared by pointer with the basis hash table */
+    ht->cpos    = bht->cpos;
+    ht->ncomp   = bht->ncomp;
+    ht->mord    = bht->mord;
+    ht->mpos    = bht->mpos;
+    ht->cshift  = bht->cshift;
+    ht->dshift  = bht->dshift;
+    ht->vwt     = bht->vwt;
 
     /* generate map */
     int32_t min = 3 > md->init_hts-5 ? 3 : md->init_hts-5;
@@ -369,6 +428,22 @@ void free_shared_hash_data(
         if (ht->dm) {
             free(ht->dm);
             ht->dm = NULL;
+        }
+        if (ht->cshift) {
+            free(ht->cshift);
+            ht->cshift = NULL;
+        }
+        if (ht->dshift) {
+            free(ht->dshift);
+            ht->dshift = NULL;
+        }
+        if (ht->vwt) {
+            free(ht->vwt);
+            ht->vwt = NULL;
+        }
+        if (ht->bst) {
+            free(ht->bst);
+            ht->bst = NULL;
         }
     }
 }
@@ -607,7 +682,7 @@ static inline sdm_t generate_short_divmask(
 
   if (ndv > CHAR_BIT * sizeof(sdm_t)) {
 #if defined(__AVX512BW__) && defined(__AVX512VL__) && !defined(EXP32)
-    if (ht->ebl == 0) {
+    if (ht->nbl == 1) {
       /* the variables are the exponents a[1], ..., a[ndv] */
       for (i = 0; i < ndv; i += 16) {
         const len_t n   = ndv - i < 16 ? ndv - i : 16;
@@ -623,7 +698,7 @@ static inline sdm_t generate_short_divmask(
 #endif
     i = 0;
 #if defined(__AVX2__) && !defined(EXP32)
-    if (ht->ebl == 0) {
+    if (ht->nbl == 1) {
       /* the variables are the exponents a[1], ..., a[ndv]: eight at a
        * time, 8 divides 32 */
       for (; i + 8 <= ndv; i += 8) {
@@ -636,7 +711,7 @@ static inline sdm_t generate_short_divmask(
       }
     }
 #elif defined(__aarch64__) && !defined(EXP32)
-    if (ht->ebl == 0) {
+    if (ht->nbl == 1) {
       /* the variables are the exponents a[1], ..., a[ndv]: four at a
        * time, the bits of the lanes by the weights, 4 divides 32 */
       static const uint32_t wt[4] = {1, 2, 4, 8};

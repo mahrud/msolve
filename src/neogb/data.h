@@ -110,23 +110,69 @@ struct hd_t
     deg_t deg;
 };
 
-/* 
+/*
  * Exponent vectors look the following for n variables:
  *
  * 1. If we use a non-block monomial order like DRL
  * [deg, exp_v1, ..., exp_vn]
  * -> length is n+1
  *
- * 2. If we use a block elimination order with two blocks
- * of k variables and n-k variables
- * [deg_b1, exp_v1, ..., exp_vk, deg_b2, exp_vk+1, ..., exp_vn]
- * -> length is n+2
+ * 2. If we use a block order with k blocks of s_1, ..., s_k variables
+ * (s_1 + ... + s_k == n), each block ordered by the degree reverse
+ * lexicographical order and the blocks compared left to right:
+ * [deg_b1, exp_v1, ..., exp_vs1, deg_b2, ..., deg_bk, ..., exp_vn]
+ * -> length is n+k
  *
- *  In any of the above situations nv will be n.
- *  evl will be nv + 1 + (ebl != 0) where ebl is the number
- *  of variables in the first variable block + 1 (for the degree of
- *  this block) if we use an elimination block order, 0 otherwise.
+ *  In any of the above situations nv will be n and ht->nbl will be k,
+ *  so case 1 is just the k == 1 case of case 2 and evl is always
+ *  nv + nbl (plus one more slot in the module case below).
+ *
+ *  ht->bst is the block layout: bst[j] is the index of block j's degree
+ *  slot and bst[j]+1 ... bst[j+1]-1 are its variable slots, with
+ *  bst[0] == DEG == 0 and bst[nbl] one past the last variable slot.  The
+ *  degree slot of a block holds the sum of that block's exponents,
+ *  weighted by ht->vwt when a non-standard grading is in use.
+ *
+ *  Note that ev[DEG] is therefore only the *first* block's degree.  The
+ *  total degree of a monomial is the sum of all block degree slots and is
+ *  cached in ht->hd[].deg; use ht_total_degree() to compute it.
+ *
+ * 3. If the hash table represents monomials of a free module (needed for
+ *    module Groebner bases, Schreyer frames and free resolutions) then a
+ *    component slot is appended at the *end*:
+ * [deg, exp_v1, ..., exp_vn, comp]
+ * -> length is n+2, and evl-1 is the index of the component slot.
+ *
+ *  The slot is appended rather than prepended so that ev[DEG] stays at
+ *  index 0 and every existing degree computation is untouched; it is also
+ *  invisible to the short divisor masks, since those address variables
+ *  through the explicit index list ht->dv.
+ *
+ *  Components are 1-based: ev[cpos] == 0 marks a *ring* monomial, and the
+ *  components of the free module are 1, ..., ncomp.  Making 0 mean "no
+ *  component" is what lets a single divisibility test cover both "a ring
+ *  monomial divides a module monomial" and "a module monomial divides
+ *  another one in the same component"; with 0-based components the two
+ *  cases would be indistinguishable.  Arrays indexed by component
+ *  (such as cshift) therefore have ncomp+1 entries, with entry 0 reserved
+ *  for the ring.
+ *
+ *  Two invariants make the plain vector addition in the hash table remain
+ *  correct on module monomials:
+ *    - ring monomials always carry component 0, and a module monomial is
+ *      only ever multiplied by a ring monomial, so components add exactly;
+ *    - ev[DEG] holds the degree of the module monomial *including* the
+ *      degree shift of its component, so degrees add exactly as well.
  *  */
+
+/* Module monomial orderings.  These refine the base ring order in ht->mo
+ * and are only consulted when ht->cpos != 0. */
+typedef enum {
+    RES_MORD_SCHREYER = 0, /* unsupported as an ambient module order */
+    RES_MORD_POT      = 1, /* position over term */
+    RES_MORD_TOP      = 2, /* term over position */
+    RES_MORD_AUTO     = 3  /* choose POT or TOP for a Schreyer frame */
+} res_mord_t;
 
 /* hash table data structure */
 typedef struct ht_t ht_t;
@@ -142,18 +188,25 @@ struct ht_t
     hl_t eld;     /* load of exponent vector */
     hl_t esz;     /* size of exponent vector */
     hl_t hsz;     /* size of hash map, might be 2^32 */
-    len_t ebl;    /* elimination block length:
-                   * degree + #elimination variables,
-                   * 0 if no elimination order */
+    len_t ebl;    /* second degree slot for legacy two-block consumers */
+    len_t nbl;    /* number of variable blocks, always >= 1;
+                   * nbl == 1 is the plain (non-block) case */
+    len_t *bst;   /* block starts, length nbl+1: bst[j] is the index of
+                   * block j's degree slot in ev, bst[j]+1 .. bst[j+1]-1
+                   * are its variable slots.  bst[0] is always DEG == 0
+                   * and bst[nbl] == nv + nbl is one past the last
+                   * variable slot, which is ht->cpos on a module table
+                   * and ht->evl otherwise.  See the layout above.
+                   * Shared by pointer with the secondary hash tables,
+                   * exactly like dm/dv/rn below. */
     int32_t mo;   /* monomial ordering: 0=DRL, 1=LEX */
     int32_t boolean; /* 1 if the monomials are those of the Boolean ring,
                       * i.e. squarefree with x^2 = x, 0 otherwise */
     len_t nv;     /* number of variables */
-    len_t evl;    /* real length of exponent vector,
-                   * includes degree (or two degrees
-                   * if an elimination order is used) */
+    len_t evl;    /* real length of exponent vector, includes one degree
+                   * slot per block (and the component slot, if any) */
     sdm_t *dm;    /* divisor map for divisibility checks */
-    len_t *dv;    /* variables for divmask */
+    len_t *dv;    /* exponent slot of each variable, in variable order */
     len_t ndv;    /* number of variables for divmask */
     len_t bpv;    /* bits per variable in divmask */
     val_t *rn;    /* random numbers for hash generation */
@@ -175,6 +228,36 @@ struct ht_t
                    * met, their idx is nonzero, see add_matrix_columns() */
     hl_t cld;     /* load of cl */
     hl_t clsz;    /* size of cl */
+    /* module data; cpos == 0 means this table holds ring monomials only
+     * and every module specific code path below is switched off */
+    len_t cpos;    /* index of the component slot in ev, 0 if none */
+    len_t ncomp;   /* number of components of the free module */
+    int32_t mord;  /* module ordering, see res_mord_t */
+    int32_t mpos;  /* component direction, see res_mpos_t */
+    deg_t *cshift; /* degree shift of each component, length ncomp+1 and
+                    * already folded into ev[DEG] of every monomial of
+                    * that component; entry 0 is always 0 */
+    deg_t *dshift; /* degree shift of each component that grades the
+                    * computation without ordering it: ht_total_degree
+                    * adds it to the degree cached in hd[].deg and nothing
+                    * else ever reads it, so the S-pair schedule counts in
+                    * the twisted degree while cmp_blocks goes on comparing
+                    * the untwisted monomials.  Same shape as cshift --
+                    * length ncomp+1, entry 0 zero -- and the two are
+                    * alternatives: a table has at most one of them, and
+                    * NULL here is every ring table and every module table
+                    * whose row degrees were meant to order as well.  See
+                    * ungraded_order in res.h for why one would want this. */
+    deg_t *vwt;    /* heft degree of each variable, indexed by exponent
+                    * slot, so every degree slot bst[j] and the component
+                    * slot cpos carry weight 0 and a variable slot carries
+                    * that variable's weight; length evl.  NULL means
+                    * every variable has weight one, which is msolve's
+                    * usual total degree -- every code path that reads
+                    * this checks for NULL first, so the unweighted path
+                    * is untouched.  Set either by a module grading (see
+                    * res.h) or by a weighted block order.  Shared by
+                    * pointer with the secondary hash tables. */
 };
 
 /* S-pair types */
@@ -557,7 +640,17 @@ struct md_t
     int32_t homogeneous;
     uint32_t gfc; /* global field characteristic */
     uint64_t fc;
-    int32_t nev; /* number of elimination variables */
+    int32_t nev; /* number of elimination variables; this is the msolve
+                  * *solving* pipeline's notion of "drop the first nev
+                  * variables from the result" and is independent of the
+                  * block structure below, which describes the order.
+                  * The legacy elim_block_len entry points set both. */
+    int32_t nbl; /* number of variable blocks in the monomial order,
+                  * always >= 1; see the layout comment above */
+    int32_t *bsz; /* explicit block sizes, length nbl, summing to nvars;
+                   * owned by md_t. NULL uses the layout implied by nev. */
+    int32_t *bwt; /* weight of each variable, length nvars, all >= 1, or
+                   * NULL for the standard grading; owned by md_t */
     int32_t elim_drl; /* for nev > 0, compute a DRL Groebner basis first and
                        * the elimination basis from it:
                        * 0 = never, 1 = always,
@@ -576,6 +669,11 @@ struct md_t
                     * checking the input of the next primes */
     int32_t boolean; /* computation in the Boolean ring over GF(2) */
     int32_t mo; /* monomial ordering: 0=DRL, 1=LEX*/
+    int32_t ncomp; /* number of components of the ambient free module,
+                    * 0 for an ideal computation in the ring itself */
+    int32_t mord;  /* module monomial ordering, see res_mord_t;
+                    * only used when ncomp > 0 */
+    int32_t mpos;  /* component direction, see res_mpos_t */
     int32_t laopt;
     int32_t sig_f4;   /* 1 if the signature-based F4 is tried first */
     int32_t sig_legend; /* 1 if the legend of the rounds is printed already */
@@ -637,6 +735,15 @@ struct md_t
     int32_t current_rd;
     int32_t current_deg;
     deg_t max_gb_degree;
+    /* Stop once syz_limit basis elements lead in a component above
+     * syz_comp_lo, which is where the syzygy entry points adjoin the free
+     * module they read relations off.  Position over term with the
+     * original components first makes the lead term decide on its own: an
+     * element leading in an adjoined component has every term there, so
+     * counting is one comparison per non-redundant basis element.  0 means
+     * no limit, which is every path but that one. */
+    int32_t syz_limit;
+    int32_t syz_comp_lo;
     uint64_t max_bht_size;
     uint64_t max_sht_size;
     uint64_t max_uht_size;
