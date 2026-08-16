@@ -565,7 +565,7 @@ static inline void strbuf_puts(strbuf_t *b, const char *s){
 
 /* appends the monomial of exponent vector ev (variables separated by *) */
 static inline void strbuf_monomial(strbuf_t *b, const exp_t *ev,
-                                   const int *evi, const len_t nv,
+                                   const len_t *evi, const len_t nv,
                                    const data_gens_ff_t *gens){
   int star = 0;
   for(len_t k = 0; k < nv; ++k){
@@ -604,22 +604,7 @@ static void format_modpoly_terms(strbuf_t *b, gb_modpoly_t modgbs,
                                  const int64_t hi, const int64_t lo){
   ht_t *ht = modgbs->bht;
   const len_t nv  = ht->nv;
-  const len_t ebl = ht->ebl;
-  const len_t evl = ht->evl;
-  int evi[nv + 1];
-  len_t i;
-  if(ebl == 0){
-    for(i = 1; i < evl; ++i){
-      evi[i-1] = i;
-    }
-  } else {
-    for(i = 1; i < ebl; ++i){
-      evi[i-1] = i;
-    }
-    for(i = ebl+1; i < evl; ++i){
-      evi[i-2] = i;
-    }
-  }
+  const len_t * const evi = ht->dv;
   /* modgbs->hm[pos] is the copy of the monomials of the pos-th element
    * (see gb_modpoly_init), hence it is indexed by pos, not by lmps[pos] */
   const hm_t *hm = modgbs->hm[pos] + OFFSET;
@@ -3676,24 +3661,7 @@ uint64_t export_results_from_groebner_qq(
 
     hm_t *hm = NULL;
     ht_t *ht = gb->bht;
-    int *evi = NULL;
-    if (print_gb == 2) {
-        const len_t ebl = ht->ebl;
-        const len_t evl = ht->evl;
-        evi = (int *)malloc((unsigned long)(ht->nv + 1) * sizeof(int));
-        if (ebl == 0) {
-            for (len_t i = 1; i <= evl; ++i) {
-                evi[i-1]    =   i;
-            }
-        } else {
-            for (len_t i = 1; i < ebl; ++i) {
-                evi[i-1]    =   i;
-            }
-            for (len_t i = ebl + 1; i < evl; ++i) {
-                evi[i - 2] = i;
-            }
-        }
-    }
+    const len_t * const evi = ht->dv;
 
     int64_t term = 0;
     for(int64_t p = 0; p < nelts; p++){
@@ -3723,7 +3691,6 @@ uint64_t export_results_from_groebner_qq(
     *bexp = exp;
     *bcf  = cf_qq;
 
-    free(evi);
     return nterms;
 }
 
@@ -3815,6 +3782,7 @@ gb_modpoly_t *groebner_qq(
   free_mstrace(msd, md);
   free_basis_without_hash_table(&bs);
   free_trace(&md->tr);
+  free_block_order(md);
   free(md);
   md    = NULL;
 
@@ -4039,6 +4007,7 @@ int64_t export_groebner_qq(
     free_mstrace(msd, md);
     free_basis_without_hash_table(&bs);
     free_trace(&md->tr);
+    free_block_order(md);
     free(md);
     md = NULL;
     gb_modpoly_clear((*modgbsp));

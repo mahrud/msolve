@@ -57,7 +57,7 @@ static inline void copy_nf_in_matrix_from_bs(sp_matfglm_t* matrix,
 					 int32_t *lmb,
 					 const bs_t * const tbr,
 					 const ht_t * const bht,
-					 int32_t * evi,
+					 const len_t *evi,
 					 const md_t *st,
 					 const int nv);
 
@@ -580,7 +580,7 @@ static inline int is_equal_exponent_elim(int32_t *exp1, int32_t *exp2,
 }
 
 static inline int is_equal_exponent_bs(const ht_t * const exp1, int32_t hmj,
-				       int32_t *evi,
+				       const len_t *evi,
 				       int32_t *exp2,
 				       const long nvars){
   /* printf ("\n"); */
@@ -630,7 +630,7 @@ static inline int is_larger_exponent(int32_t *exp1, int32_t *exp2, const long nv
  * returns 1 if exp1 is larger
  */
 static inline int is_larger_exponent_bs(const ht_t * const exp1, int32_t hmj,
-					int32_t *evi,
+					const len_t *evi,
 					int32_t *exp2,
 					const long nvars){
   int32_t deg1 = 0;
@@ -909,7 +909,7 @@ copy_poly_in_matrixcol_no_zero(sp_matfglmcol_t* matrix, long nrows,
 static inline void
 copy_extrapoly_in_vector(uint32_t* vector, long ncols, int32_t *lmb,
 			 len_t pos, const bs_t * const tbr,
-			 const ht_t * const bht, int32_t* evi,
+			 const ht_t * const bht, const len_t *evi,
 			 const md_t *st, const int nv, const long maxdeg){
   len_t idx = tbr->lmps[pos];
   /* printf ("idx=%d\n",idx); */
@@ -948,7 +948,7 @@ copy_extrapoly_in_vector(uint32_t* vector, long ncols, int32_t *lmb,
 static inline void
 copy_extrapoly_in_vector_no_zero(uint32_t* vector, long ncols,
 				 int32_t *lmb, len_t pos, const bs_t * const tbr,
-				 const ht_t * const bht, int32_t* evi,
+				 const ht_t * const bht, const len_t *evi,
 				 const md_t *st, const int nv,
 				 const long maxdeg){
 
@@ -980,7 +980,7 @@ copy_extrapoly_in_vector_no_zero(uint32_t* vector, long ncols,
 static inline void
 copy_extrapoly_in_matrixcol(sp_matfglmcol_t* matrix, long nrows,
 			    int32_t *lmb, len_t pos, const bs_t * const tbr,
-			    const ht_t * const bht, int32_t* evi,
+			    const ht_t * const bht, const len_t *evi,
 			    const md_t *st, const int nv,
 			    const long maxdeg){
   len_t idx = tbr->lmps[pos];
@@ -1021,7 +1021,7 @@ copy_extrapoly_in_matrixcol(sp_matfglmcol_t* matrix, long nrows,
 static inline void
 copy_extrapoly_in_matrixcol_no_zero(sp_matfglmcol_t* matrix, long nrows,
 				    int32_t *lmb, len_t pos, const bs_t * const tbr,
-				    const ht_t * const bht, int32_t* evi,
+				    const ht_t * const bht, const len_t *evi,
 				    const md_t *st, const int nv,
 				    const long maxdeg){
 
@@ -1245,7 +1245,7 @@ static inline void copy_nf_in_matrix_from_bs_8(sp_matfglm_t* matrix,
                                                int32_t *lmb,
 					       const bs_t * const tbr,
 					       const ht_t * const bht,
-					       int32_t * evi,
+					       const len_t *evi,
 					       const md_t *st,
                                                const int nv){
   len_t idx = tbr->lmps[pos];
@@ -1271,7 +1271,7 @@ static inline void copy_nf_in_matrix_from_bs_16(sp_matfglm_t* matrix,
 						int32_t *lmb,
 						const bs_t * const tbr,
 						const ht_t * const bht,
-						int32_t * evi,
+						const len_t *evi,
 						const md_t *st,
 						const int nv){
   len_t idx = tbr->lmps[pos];
@@ -1297,7 +1297,7 @@ static inline void copy_nf_in_matrix_from_bs_32(sp_matfglm_t* matrix,
 						int32_t *lmb,
 						const bs_t * const tbr,
 						const ht_t * const bht,
-						int32_t * evi,
+						const len_t *evi,
 						const md_t *st,
 						const int nv){
   len_t idx = tbr->lmps[pos];
@@ -1344,7 +1344,7 @@ static inline void copy_nf_in_matrix_from_bs(sp_matfglm_t* matrix,
 					 int32_t *lmb,
 					 const bs_t * const tbr,
 					 const ht_t * const bht,
-					 int32_t * evi,
+					 const len_t *evi,
 					 const md_t *st,
 					 const int nv) {
   if (tbr->cf_8 != NULL) {
@@ -1680,21 +1680,7 @@ build_matrixn_colon(int32_t *lmb, long dquot, int32_t bld,
 		    uint32_t * leftvector,
 		    uint32_t ** leftvectorsparam, long suppsize){
 
-  const len_t ebl = bht->ebl;
-  const len_t evl = bht->evl;
-  int32_t *evi    =  (int *)malloc((unsigned long)nv * sizeof(int));
-  if (ebl == 0) {
-    for (long i = 1; i < evl; ++i) {
-      evi[i-1]    =   i;
-    }
-  } else {
-    for (long i = 1; i < ebl; ++i) {
-      evi[i-1]    =   i;
-    }
-    for (long i = ebl+1; i < evl; ++i) {
-      evi[i-2]    =   i;
-    }
-  }
+  const len_t * const evi = bht->dv;
   copy_extrapoly_in_vector(leftvector, dquot, lmb, 1,
 			   tbr, bht, evi, st, nv, maxdeg);
 
@@ -1995,7 +1981,6 @@ build_matrixn_colon(int32_t *lmb, long dquot, int32_t bld,
 	    posix_memalign_free(matrix->zero_idx);
 	    posix_memalign_free(matrix->dst);
 	    free(matrix);
-	    free(evi);
 	    free(len_gb_xn);
 	    free(start_cf_gb_xn);
 	    free(div_xn);
@@ -2088,7 +2073,6 @@ build_matrixn_colon(int32_t *lmb, long dquot, int32_t bld,
   free(lens);
   free(exps);
   free(cfs);
-  free(evi);
   free(len_gb_xn);
   free(start_cf_gb_xn);
   free(div_xn);
@@ -2119,21 +2103,7 @@ build_matrixn_colon_no_zero(int32_t *lmb, long dquot, int32_t bld,
 			    uint32_t * leftvector,
 			    uint32_t ** leftvectorsparam, long suppsize){
 
-  const len_t ebl = bht->ebl;
-  const len_t evl = bht->evl;
-  int32_t *evi    =  (int *)malloc((unsigned long)nv * sizeof(int));
-  if (ebl == 0) {
-    for (long i = 1; i < evl; ++i) {
-      evi[i-1]    =   i;
-    }
-  } else {
-    for (long i = 1; i < ebl; ++i) {
-      evi[i-1]    =   i;
-    }
-    for (long i = ebl+1; i < evl; ++i) {
-      evi[i-2]    =   i;
-    }
-  }
+  const len_t * const evi = bht->dv;
   for (long i = 1; i < tbr->lml; i++) {
     len_t idx = tbr->lmps[i];
     len_t * hm  = tbr->hm[idx]+OFFSET;
@@ -2453,7 +2423,6 @@ build_matrixn_colon_no_zero(int32_t *lmb, long dquot, int32_t bld,
 	    posix_memalign_free(matrix->dst);
 	    /* posix_memalign_free(matrix->zero_idx); */
 	    free(matrix);
-	    free(evi);
 	    free(len_gb_xn);
 	    free(start_cf_gb_xn);
 	    free(div_xn);
@@ -2503,7 +2472,6 @@ build_matrixn_colon_no_zero(int32_t *lmb, long dquot, int32_t bld,
   free(lens);
   free(exps);
   free(cfs);
-  free(evi);
   free(len_gb_xn);
   free(start_cf_gb_xn);
   free(div_xn);
@@ -3123,21 +3091,7 @@ static inline void build_matrixn_unstable_from_bs_trace_application(sp_matfglm_t
 								    const int nv,
 								    const long fc,
 								    const int thread_number){
-  const len_t ebl = ht->ebl;
-  const len_t evl = ht->evl;
-  int32_t *evi    =  (int *)malloc((unsigned long)nv * sizeof(int));
-  if (ebl == 0) {
-    for (long i = 1; i < evl; ++i) {
-      evi[i-1]    =   i;
-    }
-  } else {
-    for (long i = 1; i < ebl; ++i) {
-      evi[i-1]    =   i;
-    }
-    for (long i = ebl+1; i < evl; ++i) {
-      evi[i-2]    =   i;
-    }
-  }
+  const len_t * const evi = ht->dv;
   bs_t *tbr;
   long count_not_lm = matrix->nnfs;
   if (count_not_lm) {
@@ -3158,6 +3112,7 @@ static inline void build_matrixn_unstable_from_bs_trace_application(sp_matfglm_t
       exit(1);
     }
     free(mul);
+    free_block_order(md);
     free(md);
   }
   long len0 = matrix->nrows;
@@ -3250,7 +3205,6 @@ static inline void build_matrixn_unstable_from_bs_trace_application(sp_matfglm_t
           free(len_gb_xn);
           free(start_cf_gb_xn);
           free(div_xn);
-	  free(evi);
           exit(1);
         }
       }
@@ -3279,7 +3233,6 @@ static inline void build_matrixn_unstable_from_bs_trace_application(sp_matfglm_t
           free(len_gb_xn);
           free(start_cf_gb_xn);
           free(div_xn);
-	  free(evi);
           exit(1);
         }
       }
@@ -3303,7 +3256,6 @@ static inline void build_matrixn_unstable_from_bs_trace_application(sp_matfglm_t
 	free(len_gb_xn);
         free(start_cf_gb_xn);
         free(div_xn);
-	free(evi);
         return ;
         //        exit(1);
       }
@@ -3323,7 +3275,6 @@ static inline void build_matrixn_unstable_from_bs_trace_application(sp_matfglm_t
   if (count_not_lm) {
     free_basis_without_hash_table(&tbr);
   }
-  free(evi);
   /* if(st->info_level){ */
   /*   fprintf(ERRSTREAM, "[%lu, %lu], Free / Dense = %.2f%%\n", */
   /*           len0, len_xn, */
@@ -3657,21 +3608,7 @@ static inline sp_matfglm_t * build_matrixn_unstable_from_bs_trace(int32_t **bdiv
     return NULL;
   }
 
-  const len_t ebl = ht->ebl;
-  const len_t evl = ht->evl;
-  int32_t *evi    =  (int32_t *)malloc((unsigned long)nv * sizeof(int32_t));
-  if (ebl == 0) {
-    for (long i = 1; i < evl; ++i) {
-      evi[i-1]    =   i;
-    }
-  } else {
-    for (long i = 1; i < ebl; ++i) {
-      evi[i-1]    =   i;
-    }
-    for (long i = ebl+1; i < evl; ++i) {
-      evi[i-2]    =   i;
-    }
-  }
+  const len_t * const evi = ht->dv;
 
   *blens_extra_nf=(int32_t *) (malloc(sizeof(int32_t) * count_not_lm));
   int32_t* lens_extra_nf= *blens_extra_nf;
@@ -3708,6 +3645,7 @@ static inline sp_matfglm_t * build_matrixn_unstable_from_bs_trace(int32_t **bdiv
       exit(1);
     }
     free(mul);
+    free_block_order(md);
     free(md);
   }
   sp_matfglm_t *matrix ALIGNED32 = calloc(1, sizeof(sp_matfglm_t));
@@ -3815,7 +3753,6 @@ static inline sp_matfglm_t * build_matrixn_unstable_from_bs_trace(int32_t **bdiv
 	  if (info_level){
 	    fprintf(VERBSTREAM, "Staircase is not generic (1 => explain better)\n");
 	  }
-	  free(evi);
           return NULL;
         }
       }
@@ -3836,7 +3773,6 @@ static inline sp_matfglm_t * build_matrixn_unstable_from_bs_trace(int32_t **bdiv
 	  if (info_level){
 	    fprintf(VERBSTREAM, "Staircase is not generic (1 => explain better)\n");
 	  }
-	  free(evi);
           return NULL;
         }
       }
@@ -3845,7 +3781,6 @@ static inline sp_matfglm_t * build_matrixn_unstable_from_bs_trace(int32_t **bdiv
 	fprintf(ERRSTREAM, "Multiplication by ");
 	display_monomial_full(ERRSTREAM, nv, NULL, 0, exp);
 	fprintf(ERRSTREAM, " gets outside the staircase\n");
-	free(evi);
         return NULL;
       }
     }
@@ -3874,7 +3809,6 @@ static inline sp_matfglm_t * build_matrixn_unstable_from_bs_trace(int32_t **bdiv
     fprintf(VERBSTREAM, "                                                 ");
     fprintf(VERBSTREAM, "%15.2f | %-13.2f\n",rt_fglm,crt_fglm);
   }
-  free(evi);
   return matrix;
 }
 
@@ -3884,8 +3818,7 @@ static inline int32_t *get_lm_from_bs(const bs_t * const bs, const ht_t * const 
   hm_t *dt;
   const len_t nelts = bs->lml;
   const int nv    = ht->nv;
-  const len_t ebl = ht->ebl;
-  const len_t evl = ht->evl;
+  const len_t * const evi = ht->dv;
   int32_t *exp  = (int32_t *)malloc(
                                     (unsigned long)(nelts) * (unsigned long)(nv) * sizeof(int32_t));
   /* counters for lengths, exponents and coefficients */
@@ -3895,11 +3828,8 @@ static inline int32_t *get_lm_from_bs(const bs_t * const bs, const ht_t * const 
     const bl_t bi = bs->lmps[i];
 
     dt  = bs->hm[bi] + OFFSET;
-    for (len_t k = 1; k < ebl; ++k) {
-      exp[ce++] = (int32_t)ht->ev[dt[0]][k];
-    }
-    for (len_t k = ebl+1; k < evl; ++k) {
-      exp[ce++] = (int32_t)ht->ev[dt[0]][k];
+    for (len_t k = 0; k < nv; ++k) {
+      exp[ce++] = (int32_t)ht->ev[dt[0]][evi[k]];
     }
   }
   return exp;
@@ -3909,8 +3839,8 @@ static inline int32_t *get_lm_from_bs(const bs_t * const bs, const ht_t * const 
 static inline void get_lm_from_bs_trace(bs_t *bs, const ht_t *ht, int32_t *exp){
   hm_t *dt;
   const len_t nelts = bs->lml;
-  const len_t ebl = ht->ebl;
-  const len_t evl = ht->evl;
+  const len_t nv    = ht->nv;
+  const len_t * const evi = ht->dv;
 
   /* counters for lengths, exponents and coefficients */
   int64_t ce = 0;
@@ -3919,11 +3849,8 @@ static inline void get_lm_from_bs_trace(bs_t *bs, const ht_t *ht, int32_t *exp){
     const bl_t bi = bs->lmps[i];
 
     dt  = bs->hm[bi] + OFFSET;
-    for (len_t k = 1; k < ebl; ++k) {
-      exp[ce++] = (int32_t)ht->ev[dt[0]][k];
-    }
-    for (len_t k = ebl+1; k < evl; ++k) {
-      exp[ce++] = (int32_t)ht->ev[dt[0]][k];
+    for (len_t k = 0; k < nv; ++k) {
+      exp[ce++] = (int32_t)ht->ev[dt[0]][evi[k]];
     }
   }
 }
@@ -3931,8 +3858,24 @@ static inline void get_lm_from_bs_trace(bs_t *bs, const ht_t *ht, int32_t *exp){
 static inline void get_lm_from_bs_trace_elim(bs_t *bs, const ht_t *ht, int32_t *exp,
                                              const len_t nelts){
   hm_t *dt;
-  const len_t ebl = ht->ebl;
-  const len_t evl = ht->evl;
+  const len_t nv    = ht->nv;
+  const len_t * const evi = ht->dv;
+  /* The eliminated variables are exactly the first block, so writing the
+   * variables after it drops them.  That reading of "eliminated" is the
+   * two block order elim_block_len describes and nothing more: msolve's
+   * solving pipeline is entered only through core_msolve, which takes an
+   * elim_block_len rather than a block description, so a general block
+   * order can reach the engine only through libneogb's _blocks entry
+   * points, which nothing under src/msolve calls.  The check keeps that
+   * a fact rather than a hope. */
+  if (ht->nbl != 2) {
+    fprintf(ERRSTREAM, "The solving pipeline reads an elimination order "
+            "as two blocks, but the monomial order has %d.  General block "
+            "orders are supported for Gröbner basis computation and "
+            "export only.\n", (int)ht->nbl);
+    exit(1);
+  }
+  const len_t nelim = ht->bst[1] - 1;
 
   /* counters for lengths, exponents and coefficients */
   int64_t ce = 0;
@@ -3941,8 +3884,8 @@ static inline void get_lm_from_bs_trace_elim(bs_t *bs, const ht_t *ht, int32_t *
     const bl_t bi = bs->lmps[i];
 
     dt  = bs->hm[bi] + OFFSET;
-    for (len_t k = ebl+1; k < evl; ++k) {
-      exp[ce++] = (int32_t)ht->ev[dt[0]][k];
+    for (len_t k = nelim; k < nv; ++k) {
+      exp[ce++] = (int32_t)ht->ev[dt[0]][evi[k]];
     }
   }
 }
@@ -4104,21 +4047,7 @@ static void mm_compute_nf_rows(sp_multimatfglm_t *M, int32_t nnf,
   view.ncols = D;
   view.dense_mat = M->dense_mat;
 
-  const len_t ebl = ht->ebl;
-  const len_t evl = ht->evl;
-  int32_t *evi = (int32_t *)malloc((unsigned long)nv * sizeof(int32_t));
-  if (ebl == 0) {
-      for (long i = 1; i < evl; ++i) {
-          evi[i-1] = i;
-      }
-  } else {
-      for (long i = 1; i < ebl; ++i) {
-          evi[i-1] = i;
-      }
-      for (long i = ebl+1; i < evl; ++i) {
-          evi[i-2] = i;
-      }
-  }
+  const len_t * const evi = ht->dv;
   int32_t *lens_nf = malloc(nnf * sizeof(int32_t));
   int32_t *cfs_nf = malloc(nnf * sizeof(int32_t));
   for(int32_t q = 0; q < nnf; q++){
@@ -4147,7 +4076,6 @@ static void mm_compute_nf_rows(sp_multimatfglm_t *M, int32_t nnf,
   free_basis_without_hash_table(&tbr);
   free(mul);
   free(md);
-  free(evi);
   free(lens_nf);
   free(cfs_nf);
   M->nf_rtime += realtime() - rt;

@@ -498,8 +498,6 @@ static void print_msolve_polynomials_ff(
     const int hex = is_gf2_ext(st->fc);
 
     const len_t nv  = ht->nv;
-    const len_t ebl = ht->ebl;
-    const len_t evl = ht->evl;
 
     /* state context if full basis is printed */
     if (is_nf == 0 && from == 0 && to == bs->lml) {
@@ -540,9 +538,9 @@ static void print_msolve_polynomials_ff(
             fprintf(file, "%s, ", vnames[i]);
         }
         fprintf(file, "%s\n", vnames[nv-1]);
-        if (st->nev == 0) {
+        if (st->nbl == 1) {
             fprintf(file, "#monomial order:       graded reverse lexicographical\n");
-        } else {
+        } else if (st->bsz == NULL) {
             fprintf(file, "#monomial order:       eliminating first ");
             if (st->nev == 1) {
                 fprintf(file, "variable, ");
@@ -550,6 +548,19 @@ static void print_msolve_polynomials_ff(
                 fprintf(file, "%d variables, ", st->nev);
             }
             fprintf(file, "blocks: graded reverse lexicographical\n");
+        } else {
+            fprintf(file, "#monomial order:       blocks of sizes ");
+            for (int32_t k = 0; k < st->nbl; ++k) {
+                fprintf(file, "%s%d", k > 0 ? ", " : "", st->bsz[k]);
+            }
+            fprintf(file, ", each graded reverse lexicographical\n");
+        }
+        if (st->bwt != NULL) {
+            fprintf(file, "#variable weights:     ");
+            for (int32_t k = 0; k < st->nvars; ++k) {
+                fprintf(file, "%s%d", k > 0 ? ", " : "", st->bwt[k]);
+            }
+            fprintf(file, "\n");
         }
         if (bs->lml == 1) {
             fprintf(file, "#length of basis:      1 element\n");
@@ -561,19 +572,7 @@ static void print_msolve_polynomials_ff(
         fprintf(file, "#---\n");
     }
 
-    int *evi    =   (int *)malloc((unsigned long)ht->nv * sizeof(int));
-    if (ebl == 0) {
-        for (i = 1; i < evl; ++i) {
-            evi[i-1]    =   i;
-        }
-    } else {
-        for (i = 1; i < ebl; ++i) {
-            evi[i-1]    =   i;
-        }
-        for (i = ebl+1; i < evl; ++i) {
-            evi[i-2]    =   i;
-        }
-    }
+    const len_t * const evi = ht->dv;
 
     if (lead_ideal_only != 0) {
         int ctr = 0;
@@ -703,7 +702,6 @@ static void print_msolve_polynomials_ff(
         free(vp);
         free(vl);
     }
-    free(evi);
 }
 
 static void print_ff_nf_data(
