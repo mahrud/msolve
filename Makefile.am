@@ -14,6 +14,7 @@ check_PROGRAMS  = \
 			  neogb_gf2_ext \
 			  neogb_gf2 \
 			  neogb_zz \
+			  neogb_order_block \
 			  fglm_build_matrixn_radical-shape-31 \
 			  fglm_build_matrixn_nonradical-shape-31 \
 			  fglm_build_matrixn_nonradical-radicalshape-31 \
@@ -161,6 +162,8 @@ neogb_shoup_64_SOURCES = test/neogb/f4/shoup_64.c
 neogb_gf2_ext_SOURCES 	= test/neogb/la/gf2_ext.c
 neogb_gf2_SOURCES 	= test/neogb/la/gf2.c
 neogb_zz_SOURCES 	= test/neogb/la/zz.c
+neogb_order_block_SOURCES = test/neogb/order/block_order.c
+EXTRA_DIST = test/neogb/order/block_reference.m2
 fglm_build_matrixn_radical_shape_31_SOURCES = test/fglm/build_matrixn_radical-shape-31.c
 fglm_build_matrixn_nonradical_shape_31_SOURCES = test/fglm/build_matrixn_nonradical-shape-31.c
 fglm_build_matrixn_nonradical_radicalshape_31_SOURCES = test/fglm/build_matrixn_nonradical-radicalshape-31.c

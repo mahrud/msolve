@@ -3553,7 +3553,7 @@ int64_t export_results_from_f4(
  *     first all exponents of generator 1, then all of generator 2, ...
  *
  *  RETURNs the length of the jl_basis array */
-int64_t export_f4_64(
+static int64_t export_f4_with_order(
         void *(*mallocp) (size_t),
         /* return values */
         int32_t *bld,   /* basis load */
@@ -3567,6 +3567,7 @@ int64_t export_f4_64(
         const uint64_t field_char,
         const int32_t mon_order,
         const int32_t elim_block_len,
+        const mo_block_t *blk,
         const int32_t nr_vars,
         const int32_t nr_gens,
         const int32_t ht_size,
@@ -3576,7 +3577,8 @@ int64_t export_f4_64(
         const int32_t la_option,
         const int32_t reduce_gb,
         const int32_t pbm_file,
-        const int32_t info_level
+        const int32_t info_level,
+        const int fatal_errors
         )
 {
     /* timings */
@@ -3603,11 +3605,11 @@ int64_t export_f4_64(
     }
 
     const int32_t use_signatures    =   0;
-    success = initialize_gba_input_data(&bs, &bht, &md,
-            lens, exps, cfs, field_char, mon_order, elim_block_len,
+    success = initialize_gba_input_data_internal(&bs, &bht, &md,
+            lens, exps, cfs, field_char, mon_order, elim_block_len, blk,
             nr_vars, nr_gens, 0 /* # normal forms */, ht_size,
             nr_threads, max_nr_pairs, reset_ht, la, use_signatures,
-            reduce_gb, pbm_file, 0 /*truncate_lifting*/, info_level);
+            reduce_gb, pbm_file, 0 /*truncate_lifting*/, info_level, 0);
 
     /* all input generators are invalid */
     if (success == -1) {
@@ -3615,16 +3617,25 @@ int64_t export_f4_64(
         return 1;
     }
     if (success == 0) {
-        fprintf(ERRSTREAM,"Bad input data, stopped computation.\n");
-        exit(1);
+        fprintf(ERRSTREAM, "Bad input data, stopped computation.\n");
+        if (fatal_errors) {
+            exit(1);
+        }
+        return 0;
     }
 
     int err = 0;
     bs = core_f4(bs, md, &err, field_char);
 
     if (err) {
-        fprintf(ERRSTREAM,"Problem with F4, stopped computation.\n");
-        exit(1);
+        fprintf(ERRSTREAM, "Problem with F4, stopped computation.\n");
+        if (fatal_errors) {
+            exit(1);
+        }
+        full_free_hash_table(&bht);
+        free_block_order(md);
+        free(md);
+        return 0;
     }
 
     int64_t nterms  = export_results_from_f4(bld, blen, bexp,
@@ -3644,10 +3655,92 @@ int64_t export_f4_64(
         free_basis(&bs);
     }
 
+    free_block_order(md);
     free(md);
     md    = NULL;
 
     return nterms;
+}
+
+int64_t export_f4_64(
+        void *(*mallocp) (size_t),
+        /* return values */
+        int32_t *bld,   /* basis load */
+        int32_t **blen, /* length of each poly in basis */
+        int32_t **bexp, /* basis exponent vectors */
+        void **bcf,     /* coefficients of basis elements */
+        /* input values */
+        const int32_t *lens,
+        const int32_t *exps,
+        const void *cfs,
+        const uint64_t field_char,
+        const int32_t mon_order,
+        const int32_t elim_block_len,
+        const int32_t nr_vars,
+        const int32_t nr_gens,
+        const int32_t ht_size,
+        const int32_t nr_threads,
+        const int32_t max_nr_pairs,
+        const int32_t reset_ht,
+        const int32_t la_option,
+        const int32_t reduce_gb,
+        const int32_t pbm_file,
+        const int32_t info_level
+        )
+{
+    return export_f4_with_order(mallocp, bld, blen, bexp, bcf, lens, exps, cfs,
+            field_char, mon_order, elim_block_len, NULL, nr_vars, nr_gens,
+            ht_size, nr_threads, max_nr_pairs, reset_ht, la_option, reduce_gb,
+            pbm_file, info_level, 1);
+}
+
+int64_t export_f4_blocks(
+        void *(*mallocp) (size_t),
+        /* return values */
+        int32_t *bld,   /* basis load */
+        int32_t **blen, /* length of each poly in basis */
+        int32_t **bexp, /* basis exponent vectors */
+        void **bcf,     /* coefficients of basis elements */
+        /* input values */
+        const int32_t *lens,
+        const int32_t *exps,
+        const void *cfs,
+        const uint32_t field_char,
+        const int32_t mon_order,
+        const int32_t elim_block_len,
+        const mo_block_t *blk,
+        const int32_t nr_vars,
+        const int32_t nr_gens,
+        const int32_t ht_size,
+        const int32_t nr_threads,
+        const int32_t max_nr_pairs,
+        const int32_t reset_ht,
+        const int32_t la_option,
+        const int32_t reduce_gb,
+        const int32_t pbm_file,
+        const int32_t info_level
+        )
+{
+    *bld = 0;
+    *blen = NULL;
+    *bexp = NULL;
+    *bcf = NULL;
+    if (field_char > INT32_MAX) {
+        fprintf(ERRSTREAM, "Field characteristic must be 0 or < 2^31.\n");
+        return 0;
+    }
+    if (nr_vars <= 0 || lens == NULL || exps == NULL || cfs == NULL) {
+        fprintf(ERRSTREAM, "Bad input data, stopped computation.\n");
+        return 0;
+    }
+    if (elim_block_len >= nr_vars) {
+        fprintf(ERRSTREAM, "error: Too large elimination block.\n");
+        return 0;
+    }
+    return export_f4_with_order(mallocp, bld, blen, bexp, bcf, lens, exps, cfs,
+            field_char, mon_order, elim_block_len, blk, nr_vars, nr_gens,
+            ht_size, nr_threads, max_nr_pairs, reset_ht, la_option, reduce_gb,
+            pbm_file, info_level, 0);
 }
 
 /* same as export_f4_64(), but with a 32 bit field characteristic and

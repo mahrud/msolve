@@ -35,6 +35,7 @@ static int initialize_gba_input_data_internal(
         uint64_t field_char,
         int32_t mon_order,
         int32_t elim_block_len,
+        const mo_block_t *blk,
         int32_t nr_vars,
         int32_t nr_gens,
         int32_t nr_nf,
@@ -54,6 +55,10 @@ static int initialize_gba_input_data_internal(
     bs_t *bs    = *bsp;
     md_t *st  = *stp;
 
+    if (blk != NULL && !check_block_order(blk, nr_vars)) {
+        return 0;
+    }
+
     /* initialize stuff */
     st  = allocate_meta_data();
 
@@ -65,11 +70,14 @@ static int initialize_gba_input_data_internal(
 
     /* not enough elements available for normal form computations resp. saturation */
     if (nr_gens <= nr_nf) {
+        free(invalid_gens);
+        free(st);
         return 0;
     }
     /* all data is corrupt */
-    if (res == -1) {
+    if (res <= 0) {
         free(invalid_gens);
+        free(st);
         return res;
     }
 
@@ -79,10 +87,18 @@ static int initialize_gba_input_data_internal(
                 field_char, mon_order, elim_block_len, nr_vars, nr_gens,
                 nr_nf, ht_size, nr_threads, max_nr_pairs, reset_ht, la_option,
                 use_signatures, reduce_gb, pbm_file, truncate_lifting, info_level)) {
+        free(invalid_gens);
+        free(st);
         return 0;
     }
     st->zz = zz;
 
+    /* a general block order replaces the one or two block default that
+     * check_and_set_meta_data derived from elim_block_len; it has to be
+     * in place before the hash table bakes the layout in below */
+    if (blk != NULL) {
+        set_block_order(st, blk->nbl, blk->bsz, blk->bwt);
+    }
 
     /* initialize basis */
     bs  = initialize_basis(st, NULL);
@@ -108,7 +124,7 @@ static int initialize_gba_input_data_internal(
             ? (st->use_signatures > 0)
             : (st->use_signatures != 0
                 && st->fc > 2 && st->fc < ((uint64_t)1 << 31)
-                && st->mo == 0 && st->nev == 0);
+                && st->mo == 0 && bht->nbl == 1 && bht->vwt == NULL);
         if (!sig_run) {
             sort_r(bs->hm, (unsigned long)bs->ld, sizeof(hm_t *),
                     initial_input_cmp, bht);
@@ -136,6 +152,8 @@ static int initialize_gba_input_data_internal(
     return 1;
 }
 
+/* The elimination order is the two block case, so the legacy entry point
+ * is the general one with no explicit block description. */
 int initialize_gba_input_data(
         bs_t **bsp,
         ht_t **bhtp,
@@ -163,7 +181,7 @@ int initialize_gba_input_data(
         )
 {
     return initialize_gba_input_data_internal(bsp, bhtp, stp, lens, exps,
-            cfs, field_char, mon_order, elim_block_len, nr_vars, nr_gens,
+            cfs, field_char, mon_order, elim_block_len, NULL, nr_vars, nr_gens,
             nr_nf, ht_size, nr_threads, max_nr_pairs, reset_ht, la_option,
             use_signatures, reduce_gb, pbm_file, truncate_lifting, info_level,
             0);
@@ -198,7 +216,7 @@ int initialize_gba_input_data_zz(
         )
 {
     return initialize_gba_input_data_internal(bsp, bhtp, stp, lens, exps,
-            cfs, field_char, mon_order, elim_block_len, nr_vars, nr_gens,
+            cfs, field_char, mon_order, elim_block_len, NULL, nr_vars, nr_gens,
             nr_nf, ht_size, nr_threads, max_nr_pairs, reset_ht, la_option,
             use_signatures, reduce_gb, pbm_file, truncate_lifting, info_level,
             1);

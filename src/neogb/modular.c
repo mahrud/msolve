@@ -406,6 +406,7 @@ stop:
     gst->application_nr_add   = st->application_nr_add;
     gst->application_nr_mult  = st->application_nr_mult;
     gst->application_nr_red   = st->application_nr_red;
+    free_block_order(st);
     free(st);
 
     if (ret != 0) {
@@ -625,7 +626,7 @@ bs_t *f4sat_trace_application_test_phase(
                                 sht->ev[sat->hm[i][j]], bht);
                     }
                     deg_t deg = bht->hd[sat->hm[i][OFFSET]].deg;
-                    if (st->nev > 0) {
+                    if (st->nbl > 1) {
                         const len_t len = sat->hm[i][LENGTH]+OFFSET;
                         for (j = OFFSET+1; j < len; ++j) {
                             if (deg < bht->hd[sat->hm[i][j]].deg) {
@@ -919,7 +920,7 @@ bs_t *f4sat_trace_application_phase(
                                 sht->ev[sat->hm[i][j]], bht);
                     }
                     deg_t deg = bht->hd[sat->hm[i][OFFSET]].deg;
-                    if (st->nev > 0) {
+                    if (st->nbl > 1) {
                         const len_t len = sat->hm[i][LENGTH]+OFFSET;
                         for (j = OFFSET+1; j < len; ++j) {
                             if (deg < bht->hd[sat->hm[i][j]].deg) {
@@ -980,6 +981,7 @@ stop:
     gst->application_nr_add   = st->application_nr_add;
     gst->application_nr_mult  = st->application_nr_mult;
     gst->application_nr_red   = st->application_nr_red;
+    free_block_order(st);
     free(st);
 
     if (ret != 0) {
@@ -1174,6 +1176,7 @@ bs_t *f4_trace_learning_phase(
     gst->trace_nr_mult  = st->trace_nr_mult + st->application_nr_mult;
     gst->trace_nr_red   = st->trace_nr_red + st->application_nr_red;
 
+    free_block_order(st);
     free(st);
 
     return bs;
@@ -1403,7 +1406,7 @@ end_sat_step:
                                     sht->ev[sat->hm[i][j]], bht);
                         }
                         deg_t deg = bht->hd[sat->hm[i][OFFSET]].deg;
-                        if (st->nev > 0) {
+                        if (st->nbl > 1) {
                             const len_t len = sat->hm[i][LENGTH]+OFFSET;
                             for (j = OFFSET+1; j < len; ++j) {
                                 if (deg < bht->hd[sat->hm[i][j]].deg) {
@@ -1726,7 +1729,7 @@ bs_t *f4sat_trace_learning_phase_2(
                                 sht->ev[sat->hm[i][j]], bht);
                     }
                     deg_t deg = bht->hd[sat->hm[i][OFFSET]].deg;
-                    if (st->nev > 0) {
+                    if (st->nbl > 1) {
                         const len_t len = sat->hm[i][LENGTH]+OFFSET;
                         for (j = OFFSET+1; j < len; ++j) {
                             if (deg < bht->hd[sat->hm[i][j]].deg) {
@@ -1960,6 +1963,7 @@ int64_t f4_trace_julia(
     }
     free(bs);
     free_lucky_primes(&lp);
+    free_block_order(st);
     free(st);
 
     return 0;
@@ -2112,6 +2116,7 @@ bs_t *modular_f4(
      * just the matrix structure */
     free(mat);
 
+    free_block_order(st);
     free(st);
 
     return bs;
