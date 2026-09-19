@@ -144,6 +144,36 @@ md_t *allocate_meta_data(
     return md;
 }
 
+/* The per prime runs work on a copy of the global meta data, so whatever
+ * hash table sizes they have seen have to be carried back into the global
+ * md_t, otherwise it reports tables it never filled. */
+void merge_hash_table_statistics(
+    md_t *gmd,
+    const md_t * const md
+    )
+{
+    gmd->max_bht_size = gmd->max_bht_size > md->max_bht_size ?
+        gmd->max_bht_size : md->max_bht_size;
+    gmd->max_sht_size = gmd->max_sht_size > md->max_sht_size ?
+        gmd->max_sht_size : md->max_sht_size;
+}
+
+/* Smallest e with 2^e >= sz, computed on integers: ceil(log(sz)/log(2))
+ * rounds the wrong way for some exact powers of two, and for sz == 0, i.e.
+ * a table that was never used, it gives ceil(-inf), whose conversion to
+ * int32_t is undefined and prints as 2^-2147483648. */
+static int32_t hash_table_size_exponent(
+    const uint64_t sz
+    )
+{
+    int32_t e = 0;
+
+    while (e < 63 && ((uint64_t)1 << e) < sz) {
+        e++;
+    }
+    return e;
+}
+
 void print_tracer_statistics(
     FILE *file,
     const double rt,
@@ -408,10 +438,18 @@ void get_and_print_final_statistics(
         fprintf(file, "#zero reductions   %16lu\n", (unsigned long)st->num_zerored);
         fprintf(file, "max. matrix data   %16ld x %ld (%.3f%%)\n",
                 (long)st->mat_max_nrows, (long)st->mat_max_ncols, st->mat_max_density);
-        fprintf(file, "max. symbolic hash table size  2^%d\n",
-                (int32_t)(ceil(log((double)st->max_sht_size)/log(2))));
-        fprintf(file, "max. basis hash table size     2^%d\n",
-                (int32_t)(ceil(log((double)st->max_bht_size)/log(2))));
+        if (st->max_sht_size == 0) {
+            fprintf(file, "max. symbolic hash table size unused\n");
+        } else {
+            fprintf(file, "max. symbolic hash table size  2^%d\n",
+                    hash_table_size_exponent(st->max_sht_size));
+        }
+        if (st->max_bht_size == 0) {
+            fprintf(file, "max. basis hash table size    unused\n");
+        } else {
+            fprintf(file, "max. basis hash table size     2^%d\n",
+                    hash_table_size_exponent(st->max_bht_size));
+        }
         fprintf(file, "-----------------------------------------\n\n");
     }
 }

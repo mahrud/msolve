@@ -233,6 +233,34 @@ start:
     }
 }
 
+/* Trace applications can share gst across primes. Protect the metadata
+ * snapshot as well as the writeback because copy_meta_data copies the
+ * counters and maxima even when the local computation will reset them. */
+static md_t *copy_trace_application_metadata(
+        const md_t *gst,
+        const uint32_t prime
+        )
+{
+    md_t *st;
+#pragma omp critical(neogb_trace_application_statistics)
+    st = copy_meta_data(gst, prime);
+    return st;
+}
+
+static void record_trace_application_statistics(
+        md_t *gst,
+        const md_t *st
+        )
+{
+#pragma omp critical(neogb_trace_application_statistics)
+    {
+        gst->application_nr_add   = st->application_nr_add;
+        gst->application_nr_mult  = st->application_nr_mult;
+        gst->application_nr_red   = st->application_nr_red;
+        merge_hash_table_statistics(gst, st);
+    }
+}
+
 /* applies tracer, if prime is unlucky NULL is returned */
 bs_t *f4_trace_application_phase(
         const trace_t * const trace,  /* trace of the F4 Algorithm */
@@ -262,7 +290,7 @@ bs_t *f4_trace_application_phase(
     mat_t *mat  = (mat_t *)calloc(1, sizeof(mat_t));
 
     /* copy global data as input */
-    md_t *st  = copy_meta_data(gst, fc);
+    md_t *st  = copy_trace_application_metadata(gst, fc);
     bs_t *bs    = copy_basis_mod_p(ggb, st);
     ht_t *bht   = lbht;
 
@@ -403,9 +431,7 @@ stop:
      * basis elements and thus we do not need to free the rows itself, but
      * just the matrix structure */
     free(mat);
-    gst->application_nr_add   = st->application_nr_add;
-    gst->application_nr_mult  = st->application_nr_mult;
-    gst->application_nr_red   = st->application_nr_red;
+    record_trace_application_statistics(gst, st);
     free_block_order(st);
     free(st);
 
@@ -448,7 +474,7 @@ bs_t *f4sat_trace_application_test_phase(
     mat_t *mat  = (mat_t *)calloc(1, sizeof(mat_t));
 
     /* copy global data as input */
-    md_t *st  = copy_meta_data(gst, fc);
+    md_t *st  = copy_trace_application_metadata(gst, fc);
     bs_t *bs    = copy_basis_mod_p(ggb, st);
     bs_t *sat   = copy_basis_mod_p(gsat, st);
     ht_t *bht   = lbht;
@@ -694,9 +720,7 @@ bs_t *f4sat_trace_application_test_phase(
      * basis elements and thus we do not need to free the rows itself, but
      * just the matrix structure */
     free(mat);
-    gst->application_nr_add   = st->application_nr_add;
-    gst->application_nr_mult  = st->application_nr_mult;
-    gst->application_nr_red   = st->application_nr_red;
+    record_trace_application_statistics(gst, st);
     free_meta_data(&st);
 
     return bs;
@@ -733,7 +757,7 @@ bs_t *f4sat_trace_application_phase(
     mat_t *mat  = (mat_t *)calloc(1, sizeof(mat_t));
 
     /* copy global data as input */
-    md_t *st  = copy_meta_data(gst, fc);
+    md_t *st  = copy_trace_application_metadata(gst, fc);
     st->f4_qq_round = 1; /* fixes hash table handling for application phase */
     bs_t *bs    = copy_basis_mod_p(ggb, st);
     bs_t *sat   = copy_basis_mod_p(gsat, st);
@@ -978,9 +1002,7 @@ stop:
      * basis elements and thus we do not need to free the rows itself, but
      * just the matrix structure */
     free(mat);
-    gst->application_nr_add   = st->application_nr_add;
-    gst->application_nr_mult  = st->application_nr_mult;
-    gst->application_nr_red   = st->application_nr_red;
+    record_trace_application_statistics(gst, st);
     free_block_order(st);
     free(st);
 
@@ -1175,6 +1197,7 @@ bs_t *f4_trace_learning_phase(
     gst->trace_nr_add   = st->trace_nr_add + st->application_nr_add;
     gst->trace_nr_mult  = st->trace_nr_mult + st->application_nr_mult;
     gst->trace_nr_red   = st->trace_nr_red + st->application_nr_red;
+    merge_hash_table_statistics(gst, st);
 
     free_block_order(st);
     free(st);
@@ -1502,6 +1525,7 @@ end_sat_step:
     gst->trace_nr_add   = st->trace_nr_add + st->application_nr_add;
     gst->trace_nr_mult  = st->trace_nr_mult + st->application_nr_mult;
     gst->trace_nr_red   = st->trace_nr_red + st->application_nr_red;
+    merge_hash_table_statistics(gst, st);
 
     free_meta_data(&st);
 
@@ -1820,6 +1844,7 @@ bs_t *f4sat_trace_learning_phase_2(
     gst->trace_nr_add   = st->trace_nr_add + st->application_nr_add;
     gst->trace_nr_mult  = st->trace_nr_mult + st->application_nr_mult;
     gst->trace_nr_red   = st->trace_nr_red + st->application_nr_red;
+    merge_hash_table_statistics(gst, st);
 
     free_meta_data(&st);
 
@@ -2115,6 +2140,8 @@ bs_t *modular_f4(
      * basis elements and thus we do not need to free the rows itself, but
      * just the matrix structure */
     free(mat);
+
+    merge_hash_table_statistics(gst, st);
 
     free_block_order(st);
     free(st);

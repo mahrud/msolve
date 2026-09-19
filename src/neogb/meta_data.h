@@ -33,6 +33,11 @@ md_t *allocate_meta_data(
                               void
     );
 
+void merge_hash_table_statistics(
+                              md_t *gmd,
+                              const md_t * const md
+    );
+
 void print_initial_statistics(
                               FILE *,
                               const md_t *md

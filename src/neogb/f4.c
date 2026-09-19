@@ -2607,6 +2607,7 @@ static void finalize_f4(
         gmd->mat_nterms = (*lmdp)->mat_nterms;
         gmd->max_mat_nterms = gmd->max_mat_nterms > (*lmdp)->max_mat_nterms ?
             gmd->max_mat_nterms : (*lmdp)->max_mat_nterms;
+        merge_hash_table_statistics(gmd, *lmdp);
     }
     free_local_data(matp, lmdp);
 }
