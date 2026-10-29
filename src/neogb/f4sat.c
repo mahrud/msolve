@@ -567,6 +567,7 @@ int core_f4sat(
         const exp_t * const ev = bht->ev[bs->hm[bs->lmps[i]][OFFSET]];
         for (j = 0; j < (int32_t)bht->evl && ev[j] == 0; ++j);
         if (j == (int32_t)bht->evl) {
+            bs->constant = 1;
             ps->ld = 0;
             break;
         }
@@ -577,7 +578,17 @@ int core_f4sat(
     print_round_information_header(VERBSTREAM, st);
     round = 1;
 end_sat_step:
-    for (; ps->ld > 0; ++round) {
+    /* The saturation step below is what makes this f4sat rather than f4, and
+     * it sits inside this loop, so a loop entered with an empty pairset would
+     * return the input untouched: for (x1*x4^2, x3) : x1^oo the two generators
+     * have coprime lead terms, their only S-pair is dropped by Buchberger's
+     * first criterion before the first round, and the saturation -- x4^2 --
+     * was never looked for.  The loop therefore runs on its own condition and
+     * the F4 round is what is guarded by the pairset, so that an input which
+     * is already a Gröbner basis still reaches the saturation step; the exit
+     * is at the bottom, after that step has had its turn. */
+    for (; !bs->constant; ++round) {
+      if (ps->ld > 0) {
         rrt = realtime();
         crt = cputime();
         st->max_bht_size  = st->max_bht_size > bht->esz ?
@@ -619,6 +630,7 @@ end_sat_step:
         }
         clean_hash_table(sht);
         print_round_timings(VERBSTREAM, st, rrt, crt);
+      }
 
         /* saturation step starts here */
         if ((bs->mltdeg >= sat->hm[0][DEG] && sat_test != 0) || ps->ld == 0) {
@@ -629,15 +641,24 @@ end_sat_step:
                     is_zero_dimensional(bs, bht) &&
                     is_already_saturated(
                         bs, sat, mat, &bht, &sht, st)) {
-                /* sat_done  = 1; */
-                goto end_sat_step;
+                break;
             }
             /* check for new elements to be tested for adding saturation
              * information to the intermediate basis */
             if (ps->ld != 0) {
                 sat_deg = 2*bs->mltdeg/3;
             } else {
-                sat_deg = bs->mltdeg;
+                /* The loop below stops one short of sat_deg, so the final
+                 * pass -- the one that has to be complete, the intermediate
+                 * ones being there to find what they can early -- reaches the
+                 * degree of the heaviest lead monomial and not the degree
+                 * below it.  For (y*u+x*v, y^2*v, u*v) : (x+y)^oo the lead
+                 * monomials top out at degree 3 and y*v^2, the one element of
+                 * the colon ideal that is not already in the input, is of
+                 * degree 3: with the quotient basis built only through degree
+                 * 2 its row was never in the kernel matrix, and what came back
+                 * was the input ideal. */
+                sat_deg = bs->mltdeg + 1;
             }
             len_t bld = bs->ld;
 
@@ -738,6 +759,11 @@ end_sat_step:
                 }
             }
             next_deg  = sat_deg;
+        }
+        /* the saturation step above adds to the pairset when it finds
+         * anything, so an empty one here means there is nothing left to do */
+        if (ps->ld == 0) {
+            break;
         }
     }
     print_round_information_footer(VERBSTREAM, st);
