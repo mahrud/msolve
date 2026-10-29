@@ -71,6 +71,15 @@ static inline int is_zero_dimensional(
     const len_t nv  = ht->nv;
     const len_t lml = bs->lml;
 
+    /* Counting pure powers is a statement about R/I, and the quotient of a
+     * free module is finite dimensional only when every component is.  All
+     * this gates is the early exit through is_already_saturated, so a module
+     * simply does without it rather than answering a question that was asked
+     * about a ring. */
+    if (ht->cpos != 0) {
+        return 0;
+    }
+
     for (i = 0; i < lml; ++i) {
         if (is_pure_power(ht->ev[bs->hm[bs->lmps[i]][OFFSET]], ht)) {
             ctr ++;
@@ -244,17 +253,28 @@ static inline len_t generate_new_basis_elements(
 
     ht_t *ht        = *htp;
     const len_t nv  = ht->nv;
+    /* the whole vector, not nv+1 slots: on a module table the component
+     * sits past the variables and has to be carried along, and writing it
+     * through a buffer of nv+1 slots would be writing past the end */
+    const len_t evl = ht->evl;
+    const deg_t * const vwt = ht->vwt;
     len_t ctr       = 0;
-    exp_t *etmp     = calloc((unsigned long)(nv+1), sizeof(exp_t));
+    exp_t *etmp     = calloc((unsigned long)evl, sizeof(exp_t));
 
     for (i = nv; i > 0; --i) {
+        len_t slot, degree_slot;
+        ht_variable_slot(ht, i-1, &slot, &degree_slot);
+        const exp_t weight = vwt == NULL ? 1 : (exp_t)vwt[slot];
         while (ht->esz - ht->eld < oqb_dim-ind[nv-i]) {
             enlarge_hash_table(ht);
         }
         for (j = ind[nv-i]; j < oqb_dim; ++j) {
-            memcpy(etmp, ht->ev[oqb[j]], (unsigned long)(nv+1)*sizeof(exp_t));;
-            etmp[i]++;
-            etmp[DEG]++;
+            memcpy(etmp, ht->ev[oqb[j]], (unsigned long)evl*sizeof(exp_t));
+            if ((uint64_t)etmp[degree_slot] + weight > EXP_MAX) {
+                exponent_overflow();
+            }
+            etmp[slot]++;
+            etmp[degree_slot] += weight;
             cqb[ctr]  = check_lm_divisibility_and_insert_in_hash_table(
                             etmp, ht, bs
                             );
@@ -285,7 +305,7 @@ static inline void update_indices(
 
     for (i = nv-1; i > 0; --i) {
         for (j = ind[nv-1-i]; j < dim; ++j) {
-            if (ht->ev[qb[j]][i+1] == 0) {
+            if (ht->ev[qb[j]][ht->dv[i]] == 0) {
                 ind[nv-i] = j;
                 break;
             }
@@ -296,6 +316,20 @@ static inline void update_indices(
     }
 }
 
+/* The standard monomials of degree at most max_deg: a basis of the
+ * quotient by the lead terms of bs, which is what the saturation step
+ * multiplies the saturating polynomial by.
+ *
+ * On a module table the quotient is that of the free module, so what is
+ * enumerated is one standard monomial set per component -- m*e_c is standard
+ * exactly when no lead monomial of component c, and no lead monomial of
+ * component 0 (the ring, which is where a quotient ring's relations live),
+ * divides it.  Each component runs the ring enumeration from its own seed
+ * e_c with its own ind bookkeeping, and the answer interleaves them degree
+ * by degree rather than concatenating them component by component: the
+ * caller matches the multipliers it already has against this list in order
+ * (see update_multipliers), so a list that grows anywhere but at its end
+ * would throw away every product computed in an earlier round. */
 static len_t quotient_basis(
         hm_t **qbp,
         ht_t **htp,
@@ -306,64 +340,125 @@ static len_t quotient_basis(
     if (bs->constant == 1) {
         return 0;
     }
-    hm_t *qb  = *qbp;
-    /* "qb" denotes the quotient basis storing the hash table entries.
-     * "qb" is the basis itself from the last step, "nqb" are the new"
-     * elements we generate in the current step. */
-    hm_t *nqb = NULL;
-    /* dimensions of qb and nqb */
-    len_t qbd   = 1;
-    len_t nqbd  = 1; // for entering first round in for loop
-    deg_t deg   = 0;
 
-    const len_t nv  = (*htp)->nv;
+    ht_t *ht        = *htp;
+    const len_t nv  = ht->nv;
+    const len_t evl = ht->evl;
+    /* Seed 0 is the monomial 1 and seed c is e_c; a ring table has only the
+     * first of them.  The multiplier 1 stays in the list on a module table
+     * too, and for two reasons: update_multipliers matches this list against
+     * the multipliers it already holds and the first of those is 1, and over
+     * a quotient ring the ring part is not idle -- component 0 is where the
+     * relations J live, and a dependency among the multiples of f by ring
+     * monomials is an element of J : f^oo, which is in the saturation of the
+     * module in every component. */
+    const len_t nc  = ht->cpos != 0 ? ht->ncomp + 1 : 1;
 
-    exp_t ev[nv+1];
-    memset(ev, 0, (unsigned long)(nv+1) * sizeof(exp_t));
-
-    len_t *ind      = calloc((unsigned long)nv, sizeof(len_t));
-
-    qb  = (hm_t *)calloc((unsigned long)1, sizeof(hm_t));
-    qb[0] = check_lm_divisibility_and_insert_in_hash_table(
-                            ev, (*htp), bs);
-
-    while (nqbd > 0 && deg < max_deg) {
-        nqb = realloc(nqb, (sum(ind, nv) + nv) * sizeof(hm_t));
-        memset(nqb, 0, (sum(ind, nv) + nv) * sizeof(hm_t));
-        nqbd = generate_new_basis_elements(htp, nqb, qb, qbd, ind, bs);
-        qb = realloc(qb, (unsigned long)(qbd + nqbd) * sizeof(hm_t));
-        /* printf("qb before adding\n");
-         * for (len_t ii = 0; ii < qbd; ++ii) {
-         *     printf("pos %u --> ", ii);
-         *     for (len_t jj = 0; jj <= nv; ++jj) {
-         *         printf("%d ", (*htp)->ev[qb[ii]][jj]);
-         *     }
-         *     printf("\n");
-         * }
-         * printf("nqb before adding\n");
-         * for (len_t ii = 0; ii < nqbd; ++ii) {
-         *     printf("pos %u --> ", ii);
-         *     for (len_t jj = 0; jj <= nv; ++jj) {
-         *         printf("%d ", (*htp)->ev[nqb[ii]][jj]);
-         *     }
-         *     printf("\n");
-         * } */
-        memcpy(qb+qbd, nqb, (unsigned long)nqbd * sizeof(hm_t));
-        update_indices(ind, qb, qbd, nqbd, *htp);
-        qbd   +=  nqbd;
-        deg++;
-        /* printf("qb after adding\n");
-        for (len_t ii = 0; ii < qbd; ++ii) {
-            printf("pos %u --> ", ii);
-            for (len_t jj = 0; jj < (*htp)->evl; ++jj) {
-                printf("%d ", (*htp)->ev[qb[ii]][jj]);
+    /* Which seeds are worth multiplying out.  Over a polynomial ring nothing
+     * of component 0 is ever a lead monomial, so every ring monomial would be
+     * standard and the multiples of 1 would be the whole polynomial ring:
+     * rows that can never appear in a kernel, since f*g has component 0 and
+     * the module has nothing there to reduce it.  The seed 1 is kept, its
+     * multiples are not. */
+    int ring_lms = ht->cpos == 0;
+    if (ht->cpos != 0) {
+        for (len_t i = 0; i < bs->lml; ++i) {
+            if (ht->ev[bs->hm[bs->lmps[i]][OFFSET]][ht->cpos] == 0) {
+                ring_lms = 1;
+                break;
             }
-            printf("\n");
-        } */
+        }
     }
-    free(nqb);
-    free(ind);
 
+    /* the answer */
+    hm_t *qb  = NULL;
+    len_t qbd = 0;
+
+    /* per component: the standard monomials of that component in the order
+     * they were appended to qb, and the ind bookkeeping that keeps
+     * generate_new_basis_elements from generating any of them twice */
+    hm_t **cqb  = (hm_t **)calloc((unsigned long)nc, sizeof(hm_t *));
+    len_t *cqbd = (len_t *)calloc((unsigned long)nc, sizeof(len_t));
+    len_t **ind = (len_t **)calloc((unsigned long)nc, sizeof(len_t *));
+    hm_t *nqb   = NULL;
+
+    if (cqb == NULL || cqbd == NULL || ind == NULL) {
+        free(cqb);
+        free(cqbd);
+        free(ind);
+        return 0;
+    }
+
+    exp_t *ev = (exp_t *)calloc((unsigned long)evl, sizeof(exp_t));
+
+    for (len_t c = 0; c < nc; ++c) {
+        ind[c] = (len_t *)calloc((unsigned long)nv, sizeof(len_t));
+        memset(ev, 0, (unsigned long)evl * sizeof(exp_t));
+        if (ht->cpos != 0 && c > 0) {
+            /* components are 1-based, and ev[DEG] carries the degree shift
+             * of the component, exactly as set_module_exponent_vector
+             * writes it on the way in */
+            ev[ht->cpos] = (exp_t)c;
+            ev[DEG]      = (exp_t)(ht->cshift == NULL ? 0 : ht->cshift[c]);
+        }
+        if (ht->eld >= ht->esz) {
+            enlarge_hash_table(ht);
+        }
+        const hi_t seed = check_lm_divisibility_and_insert_in_hash_table(
+                ev, ht, bs);
+        /* e_c itself is a lead monomial, so every multiple of it is one too
+         * and this component contributes nothing at any degree */
+        if (seed == 0) {
+            continue;
+        }
+        cqb[c]    = (hm_t *)calloc((unsigned long)1, sizeof(hm_t));
+        cqb[c][0] = seed;
+        cqbd[c]   = 1;
+        qb        = realloc(qb, (unsigned long)(qbd+1) * sizeof(hm_t));
+        qb[qbd++] = seed;
+    }
+    free(ev);
+
+    deg_t deg = 0;
+    len_t added = 1; /* to enter the loop */
+
+    while (added > 0 && deg < max_deg) {
+        added = 0;
+        for (len_t c = 0; c < nc; ++c) {
+            if (cqbd[c] == 0 || (c == 0 && !ring_lms)) {
+                continue;
+            }
+            nqb = realloc(nqb, (sum(ind[c], nv) + nv) * sizeof(hm_t));
+            memset(nqb, 0, (sum(ind[c], nv) + nv) * sizeof(hm_t));
+            const len_t nqbd = generate_new_basis_elements(
+                    htp, nqb, cqb[c], cqbd[c], ind[c], bs);
+            ht = *htp;
+            if (nqbd == 0) {
+                continue;
+            }
+            cqb[c] = realloc(cqb[c],
+                    (unsigned long)(cqbd[c] + nqbd) * sizeof(hm_t));
+            memcpy(cqb[c]+cqbd[c], nqb, (unsigned long)nqbd * sizeof(hm_t));
+            update_indices(ind[c], cqb[c], cqbd[c], nqbd, ht);
+            cqbd[c] +=  nqbd;
+            qb  = realloc(qb, (unsigned long)(qbd + nqbd) * sizeof(hm_t));
+            memcpy(qb+qbd, nqb, (unsigned long)nqbd * sizeof(hm_t));
+            qbd   +=  nqbd;
+            added +=  nqbd;
+        }
+        deg++;
+    }
+
+    for (len_t c = 0; c < nc; ++c) {
+        free(cqb[c]);
+        free(ind[c]);
+    }
+    free(cqb);
+    free(cqbd);
+    free(ind);
+    free(nqb);
+
+    free(*qbp);
     *qbp  = qb;
     return qbd;
 }
@@ -431,30 +526,23 @@ static void update_multipliers(
     * "divisor" instead of the initial saturation element sat[0]. */
     for (i = ctr; i < qdim; ++i) {
         const hm_t m    = qb[i];
-        const sdm_t ns  = ~bht->hd[qb[i]].sdm;
         j = sat->lo-1;
-        /* printf("sat->lo %u | j %u\n", sat->lo, j); */
-sat_restart:
-        while (j > 0 && bht->hd[sat->hm[j][MULT]].sdm & ns) {
+        while (j > 0 && !check_monomial_division(m, sat->hm[j][MULT], bht)) {
             j--;
         }
         for (k = 0; k < bht->evl; ++k) {
-            if (bht->ev[qb[i]][k] < bht->ev[sat->hm[j][MULT]][k]) {
-                j--;
-                goto sat_restart;
-            }
-            etmp[k] = bht->ev[qb[i]][k] - bht->ev[sat->hm[j][MULT]][k];
+            etmp[k] = bht->ev[m][k] - bht->ev[sat->hm[j][MULT]][k];
         }
         const hi_t h      = bht->hd[m].val - bht->hd[sat->hm[j][MULT]].val;
         sat->hm[i]        = multiplied_poly_to_matrix_row(
                 sht, bht, h, etmp, sat->hm[j]);
         sat->hm[i][MULT] = qb[i];
-        deg_t deg = bht->hd[sat->hm[i][OFFSET]].deg;
-        if (st->nbl > 1) {
+        deg_t deg = sht->hd[sat->hm[i][OFFSET]].deg;
+        if (sht->nbl > 1) {
             const len_t len = sat->hm[i][LENGTH]+OFFSET;
-            for (j = OFFSET+1; j < len; ++j) {
-                if (deg < bht->hd[sat->hm[i][j]].deg) {
-                    deg = bht->hd[sat->hm[i][j]].deg;
+            for (len_t l = OFFSET+1; l < len; ++l) {
+                if (deg < sht->hd[sat->hm[i][l]].deg) {
+                    deg = sht->hd[sat->hm[i][l]].deg;
                 }
             }
         }
@@ -516,6 +604,9 @@ int core_f4sat(
     bs_t *sat   = gsat;
     /* initialize multiplier of first element in sat to be the hash of
      * the all-zeroes exponent vector. */
+    if (bht->eld >= bht->esz) {
+        enlarge_hash_table(bht);
+    }
     memset(bht->ev[0], 0, (unsigned long)bht->evl * sizeof(exp_t));
     sat->hm[0][MULT]  = insert_in_hash_table(bht->ev[0], bht);
     sat->ld = 1;
@@ -797,11 +888,11 @@ end_sat_step:
      * basis elements and thus we do not need to free the rows itself, but
      * just the matrix structure */
     free(mat);
-    if (sht != NULL) {
-        free_hash_table(&sht);
+    if (st->ht != NULL) {
+        free_hash_table(&st->ht);
     }
-    if (ps != NULL) {
-        free_pairset(&ps);
+    if (st->ps != NULL) {
+        free_pairset(&st->ps);
     }
 
     return 1;

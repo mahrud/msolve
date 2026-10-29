@@ -24,6 +24,7 @@
  * carries the row it sits in.  See res.h for the flat array convention. */
 
 #include "res_internal.h"
+#include "f4sat.h"
 #include "../msolve/streams.h"
 
 /* Like set_exponent_vector in io.c, but for a module monomial: writes the
@@ -258,7 +259,10 @@ static int64_t export_module_data(
         void *(*mallocp) (size_t),
         const bs_t * const bs,
         const ht_t * const ht,
-        const md_t * const md
+        const md_t * const md,
+        /* what to do with a component 0 element: 0 drops it, and r writes
+         * it once per component of R^r.  See below. */
+        const len_t ring_copies
         )
 {
     len_t i, j, k;
@@ -284,22 +288,34 @@ static int64_t export_module_data(
      * filtering a caller doing the lift by hand has to do afterwards.
      *
      * With no quotient there is no component 0 element to find and the
-     * test never fires. */
+     * test never fires.
+     *
+     * A saturation is the one computation where those elements are not
+     * the caller's own J.  The component 0 part of M : f^oo is J : f^oo,
+     * which is larger than J exactly when f is a zero divisor somewhere
+     * on S/J, and every element g of it contributes g*e_c to the answer
+     * in every component c: f^k g e_c lies in J R^r, which is in M.  The
+     * engine keeps one copy of such a g because one copy reduces in every
+     * component, but the caller is owed all r of them, so ring_copies
+     * writes them out.  They are a Groebner basis together with the rest:
+     * the lead term of g*e_c is lt(g)*e_c, and those are exactly the lead
+     * terms the one stored copy was standing in for. */
 #define MODULE_IS_RING_ELEMENT(bi) \
     (ht->cpos != 0 && bs->hm[bi] != NULL \
      && ht->ev[bs->hm[bi][OFFSET]][ht->cpos] == 0)
 
     for (i = 0; i < lml; ++i) {
         const bl_t bi = bs->lmps[i];
-        if (MODULE_IS_RING_ELEMENT(bi)) {
+        const len_t copies = MODULE_IS_RING_ELEMENT(bi) ? ring_copies : 1;
+        if (copies == 0) {
             continue;
         }
         if (bs->hm[bi] != NULL) {
-            nterms += (int64_t)bs->hm[bi][LENGTH];
+            nterms += (int64_t)copies * (int64_t)bs->hm[bi][LENGTH];
         } else {
-            nterms++; /* one term for the zero element */
+            nterms += copies; /* one term for the zero element */
         }
-        nelts++;
+        nelts += copies;
     }
 
     if (nelts > (int64_t)(pow(2, 31))) {
@@ -351,9 +367,12 @@ static int64_t export_module_data(
 
     for (i = 0; i < lml; ++i) {
         const bl_t bi = bs->lmps[i];
-        if (MODULE_IS_RING_ELEMENT(bi)) {
+        const int isring   = MODULE_IS_RING_ELEMENT(bi);
+        const len_t copies = isring ? ring_copies : 1;
+        if (copies == 0) {
             continue;
         }
+      for (len_t cp = 1; cp <= copies; ++cp) {
         if (bs->hm[bi] == NULL) {
             cf[cc]   = 0;
             comp[cc] = 0;
@@ -362,7 +381,7 @@ static int64_t export_module_data(
             }
             cc += 1;
             len[cl++] = 1;
-            continue;
+            continue; /* the next copy, of which a NULL element has one */
         }
         len[cl] = bs->hm[bi][LENGTH];
         /* msolve picks the coefficient width from the characteristic in
@@ -394,10 +413,14 @@ static int64_t export_module_data(
             for (k = 0; k < nv; ++k) {
                 exp[ce++] = (int32_t)ht->ev[dt[j]][evi[k]];
             }
-            comp[cc+j] = (int32_t)ht->ev[dt[j]][ht->cpos];
+            /* a ring element is written into the component this copy is
+             * for, every term of it, since all of them carry component 0 */
+            comp[cc+j] = isring
+                ? (int32_t)cp : (int32_t)ht->ev[dt[j]][ht->cpos];
         }
         cc += len[cl];
         cl++;
+      }
     }
 
 #undef MODULE_IS_RING_ELEMENT
@@ -554,6 +577,9 @@ static int module_gb_from_input(
         const res_grading_t * const grading,
         const res_stop_t * const stop,
         const res_quot_t * const quot,
+        /* NULL computes a Groebner basis of the input; otherwise the
+         * basis computed is that of M : f^oo, see res_sat_t */
+        const res_sat_t * const sat,
         const int32_t syz_comp_lo,
         const int32_t nr_vars,
         const int32_t nr_rows,
@@ -604,6 +630,46 @@ static int module_gb_from_input(
                 || quot->exps == NULL || quot->cfs == NULL)) {
         fprintf(ERRSTREAM, "The quotient has no generators; pass NULL for a "
                 "polynomial ring.\n");
+        return 1;
+    }
+
+    /* F4SAT keeps one element in the basis it multiplies by the quotient
+     * basis, so a list of polynomials to saturate by has no meaning here;
+     * saturating by several is saturating by their product. */
+    if (sat != NULL && (sat->lens == NULL || sat->exps == NULL
+                || sat->cfs == NULL || sat->nr_gens != 1)) {
+        fprintf(ERRSTREAM, "Saturation is with respect to a single "
+                "polynomial; saturating by several is saturating by their "
+                "product.\n");
+        return 1;
+    }
+    /* The saturation kernel accesses cf_32 directly, unlike ordinary F4,
+     * which dispatches on the coefficient width.  Match the ideal entry
+     * point's restriction before importing narrower coefficient arrays. */
+    if (sat != NULL && check_ff_bits(field_char) != 32) {
+        fprintf(ERRSTREAM, "Saturation needs a prime field of characteristic "
+                "greater than 2^16.\n");
+        return 1;
+    }
+    if (sat != NULL && sat->lens[0] < 1) {
+        fprintf(ERRSTREAM, "The polynomial to saturate by has no terms.\n");
+        return 1;
+    }
+    /* Under a block order the standard monomials would have to be
+     * enumerated against per block degrees, and the degree the saturation
+     * steps are scheduled by is the one the block structure refuses to
+     * refine.  See res_sat_t. */
+    if (sat != NULL && blk != NULL) {
+        fprintf(ERRSTREAM, "Saturation is not implemented for block "
+                "orders.\n");
+        return 1;
+    }
+    /* A saturation step adds elements in whatever degree it finds them,
+     * which is not a degree the caller's ceiling has any say over. */
+    if (sat != NULL && stop != NULL && stop->max_degree != NULL) {
+        fprintf(ERRSTREAM, "A degree limit does not apply to a saturation: "
+                "the saturation steps add elements in whatever degree the "
+                "kernel of the multiplication map turns up.\n");
         return 1;
     }
 
@@ -753,6 +819,24 @@ static int module_gb_from_input(
     /* --- every term: bounds, and the multidegree it sits in ----------- */
 
     const deg_t * const vhdeg = grp->vhdeg;
+
+    /* f uses the same exponent table as the module input, and the kernel
+     * assumes its sparse terms have nonzero coefficients in the field. */
+    if (sat != NULL) {
+        const int32_t * const scfs = (const int32_t *)sat->cfs;
+        for (j = 0; j < sat->lens[0]; ++j) {
+            if ((int64_t)scfs[j] % (int64_t)field_char == 0) {
+                fprintf(ERRSTREAM, "The polynomial to saturate by has a "
+                        "zero coefficient in the field.\n");
+                goto fail;
+            }
+            if (!module_term_fits(grp, sat->exps + (int64_t)j * nr_vars, 0)) {
+                fprintf(ERRSTREAM, "Term %d of the saturating polynomial exceeds "
+                        "the exponent or degree range.\n", j);
+                goto fail;
+            }
+        }
+    }
 
     /* the ring's degree shift, which is no shift at all; see
      * module_term_rowmd */
@@ -968,12 +1052,71 @@ static int module_gb_from_input(
     }
 
     int32_t err = 0;
-    bs_t *gb = core_gba(bs, st, &err, (len_t)field_char);
+    bs_t *gb = NULL;
+
+    if (sat == NULL) {
+        gb = core_gba(bs, st, &err, (len_t)field_char);
+    } else {
+        /* f is a ring element, so it imports at component 0 exactly as a
+         * quotient's generators do, but into a basis of its own: what
+         * core_f4sat keeps in there is f together with the multipliers it
+         * has already multiplied f by, and it grows as the quotient basis
+         * of the current in(M) does.  The import reports the number of
+         * generators and the homogeneity of what it just read, and both
+         * of those are statements about the whole computation here: the
+         * caller's input is what st->ngens has to keep counting, and a
+         * computation is homogeneous only if f is homogeneous too, since
+         * every product f*m is a term of the matrices the rounds build. */
+        bs_t *satbs = initialize_basis(st, bht);
+        int32_t *satcomps = calloc((size_t)sat->lens[0], sizeof(*satcomps));
+        if (satbs == NULL || satcomps == NULL) {
+            free(satcomps);
+            free(invalid_gens);
+            free_shared_hash_data(bht);
+            free_basis(&bs);
+            free_basis(&satbs);
+            goto fail;
+        }
+        const int32_t ngens_kept  = st->ngens;
+        const int32_t ninput_kept = st->ngens_input;
+        const int32_t homog_kept  = st->homogeneous;
+
+        import_module_input_data(satbs, st, 0, sat->nr_gens,
+                sat->lens, sat->exps, satcomps, sat->cfs, NULL);
+        free(satcomps);
+
+        st->homogeneous = homog_kept && st->homogeneous;
+        st->ngens       = ngens_kept;
+        st->ngens_input = ninput_kept;
+
+        if (satbs->ld < 1) {
+            fprintf(ERRSTREAM, "The polynomial to saturate by is zero.\n");
+            free(invalid_gens);
+            free_shared_hash_data(bht);
+            free_basis(&bs);
+            free_basis(&satbs);
+            goto fail;
+        }
+        /* as in msolve.c: the input element is fixed in the basis of
+         * multipliers, it is not a basis element to be reduced */
+        satbs->lml = satbs->ld;
+        for (i = 0; i < satbs->lml; ++i) {
+            satbs->lmps[i] = (bl_t)i;
+        }
+
+        /* core_f4sat releases the basis of multipliers itself, with
+         * free_basis_elements followed by free_basis_without_hash_table,
+         * so there is nothing to free here on the way out. */
+        if (core_f4sat(bs, satbs, st, &err) && err == 0) {
+            gb = bs;
+        }
+    }
 
     free(invalid_gens);
 
     if (gb == NULL || err > 0) {
-        fprintf(ERRSTREAM, "Module Groebner basis computation failed.\n");
+        fprintf(ERRSTREAM, "Module %s computation failed.\n",
+                sat == NULL ? "Groebner basis" : "saturation");
         mi->gb = gb;
         goto fail;
     }
@@ -1055,14 +1198,15 @@ int64_t export_module_f4_blocks(
 
     if (module_gb_from_input(&mi, lens, exps, comps, cfs, row_degs,
                 field_char, mon_order, blk, strat, 0 /* no resolution follows */,
-                grading, stop, quot, 0, nr_vars, nr_rows,
+                grading, stop, quot, NULL, 0, nr_vars, nr_rows,
                 nr_gens, ht_size, nr_threads, max_nr_pairs, la_option,
                 reduce_gb, info_level)) {
         return 0;
     }
 
     nterms = export_module_data(
-            bld, blen, bexp, bcomp, bcf, mallocp, mi.gb, mi.gb->ht, mi.st);
+            bld, blen, bexp, bcomp, bcf, mallocp, mi.gb, mi.gb->ht, mi.st,
+            0 /* the component 0 elements are the caller's own J */);
 
     module_input_clear(&mi);
 
@@ -1103,4 +1247,72 @@ int64_t export_module_f4(
             lens, exps, comps, cfs, row_degs, field_char, mon_order, NULL,
             strat, grading, stop, quot, nr_vars, nr_rows, nr_gens, ht_size,
             nr_threads, max_nr_pairs, la_option, reduce_gb, info_level);
+}
+
+/* --------------------------------------------------------------------- *
+ *  Saturation of a submodule
+ * --------------------------------------------------------------------- */
+
+int64_t export_module_f4sat(
+        void *(*mallocp) (size_t),
+        int32_t *bld,
+        int32_t **blen,
+        int32_t **bexp,
+        int32_t **bcomp,
+        void **bcf,
+        const int32_t *lens,
+        const int32_t *exps,
+        const int32_t *comps,
+        const void *cfs,
+        const int32_t *row_degs,
+        const uint32_t field_char,
+        const int32_t mon_order,
+        const res_strat_t * const strat,
+        const res_grading_t * const grading,
+        const res_stop_t * const stop,
+        const res_quot_t * const quot,
+        const res_sat_t * const sat,
+        const int32_t nr_vars,
+        const int32_t nr_rows,
+        const int32_t nr_gens,
+        const int32_t ht_size,
+        const int32_t nr_threads,
+        const int32_t max_nr_pairs,
+        const int32_t la_option,
+        const int32_t reduce_gb,
+        const int32_t info_level
+        )
+{
+    int64_t nterms = 0;
+    module_input_t mi;
+
+    *bld   = 0;
+    *blen  = NULL;
+    *bexp  = NULL;
+    *bcomp = NULL;
+    *bcf   = NULL;
+
+    if (sat == NULL) {
+        fprintf(ERRSTREAM, "No polynomial to saturate by; for a Groebner "
+                "basis of the input use export_module_f4.\n");
+        return 0;
+    }
+
+    if (module_gb_from_input(&mi, lens, exps, comps, cfs, row_degs,
+                field_char, mon_order, NULL, strat, 0 /* no resolution follows */,
+                grading, stop, quot, sat, 0, nr_vars, nr_rows,
+                nr_gens, ht_size, nr_threads, max_nr_pairs, la_option,
+                reduce_gb, info_level)) {
+        return 0;
+    }
+
+    nterms = export_module_data(
+            bld, blen, bexp, bcomp, bcf, mallocp, mi.gb, mi.gb->ht, mi.st,
+            /* J : f^oo is larger than J in general, and all r copies of
+             * each of its elements are owed to the caller */
+            quot != NULL ? (len_t)nr_rows : 0);
+
+    module_input_clear(&mi);
+
+    return nterms;
 }

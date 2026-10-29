@@ -117,6 +117,19 @@ struct res_quot_t
     int32_t        nr_gens; /* number of generators of J, at least 1 */
 };
 
+/* A single nonzero polynomial f defining the saturation M : f^infinity.
+ * Supply nonzero coefficients in a prime field of characteristic strictly
+ * between 2^16 and 2^31.  Exponents and heft degrees must fit exp_t.
+ * The saturation kernel supports one order block. */
+typedef struct res_sat_t res_sat_t;
+struct res_sat_t
+{
+    const int32_t *lens;    /* nr_gens entries                  */
+    const int32_t *exps;    /* nr_vars exponents per term       */
+    const void    *cfs;     /* one int32_t coefficient per term */
+    int32_t        nr_gens; /* 1                                */
+};
+
 /* Grading by a free abelian group with optional cyclic torsion factors.
  * The caller owns these arrays.  NULL selects the standard grading. */
 typedef struct res_grading_t res_grading_t;
@@ -229,6 +242,39 @@ int64_t export_module_f4_blocks(
         const res_grading_t *grading, /* NULL means the standard */
         const res_stop_t *stop,       /* NULL means no limits    */
         const res_quot_t *quot,       /* NULL means S, not S/J   */
+        const int32_t nr_vars,
+        const int32_t nr_rows,
+        const int32_t nr_gens,
+        const int32_t ht_size,
+        const int32_t nr_threads,
+        const int32_t max_nr_pairs,
+        const int32_t la_option,
+        const int32_t reduce_gb,
+        const int32_t info_level
+        );
+
+/* A Groebner basis of M : f^oo, with the arguments of export_module_f4
+ * and one res_sat_t giving f; see res_sat_t for what it computes and
+ * what it refuses.  Returns the number of terms exported, 0 on failure. */
+int64_t export_module_f4sat(
+        void *(*mallocp) (size_t),
+        int32_t *bld,
+        int32_t **blen,
+        int32_t **bexp,
+        int32_t **bcomp,
+        void **bcf,
+        const int32_t *lens,
+        const int32_t *exps,
+        const int32_t *comps,
+        const void *cfs,
+        const int32_t *row_degs,
+        const uint32_t field_char,
+        const int32_t mon_order,
+        const res_strat_t *strat,
+        const res_grading_t *grading,
+        const res_stop_t *stop,
+        const res_quot_t *quot,       /* NULL means S, not S/J   */
+        const res_sat_t *sat,         /* the polynomial to saturate by */
         const int32_t nr_vars,
         const int32_t nr_rows,
         const int32_t nr_gens,

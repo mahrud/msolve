@@ -455,8 +455,319 @@ static void res_test_quotient_rejects_bad_input(
             "a quotient generator with no terms is refused");
 }
 
+/* --------------------------------------------------------------------- *
+ *  Saturation of a submodule
+ * --------------------------------------------------------------------- */
+
+/* Runs export_module_f4sat and hands back the flat arrays; the caller
+ * frees them.  A one element res_sat_t is all F4SAT takes. */
+static int64_t res_module_sat(
+        int32_t *bld,
+        int32_t **blen,
+        int32_t **bexp,
+        int32_t **bcomp,
+        void **bcf,
+        const int32_t *lens,
+        const int32_t *exps,
+        const int32_t *comps,
+        int32_t *cfs,
+        const int32_t *slens,
+        const int32_t *sexps,
+        int32_t *scfs,
+        const res_quot_t * const quot,
+        const int32_t nvars,
+        const int32_t nrows,
+        const int32_t ngens
+        )
+{
+    const res_sat_t sat = {slens, sexps, scfs, 1};
+
+    *bld   = 0;
+    *blen  = NULL;
+    *bexp  = NULL;
+    *bcomp = NULL;
+    *bcf   = NULL;
+
+    return export_module_f4sat(malloc, bld, blen, bexp, bcomp, bcf,
+            lens, exps, comps, cfs, NULL /* row degrees */,
+            65537 /* F4SAT wants more than 2^16 */, 0 /* drl */,
+            RES_STRATEGY(RES_MORD_TOP), NULL /* grading */, NULL /* stop */,
+            quot, &sat, nvars, nrows, ngens, 12, 1, 0, 2, 1, 0);
+}
+
+/* Is there a basis element with exactly these terms?  Terms are compared
+ * as (component, exponent vector) pairs in the order given. */
+static int res_sat_has(
+        const int32_t bld,
+        const int32_t * const blen,
+        const int32_t * const bexp,
+        const int32_t * const bcomp,
+        const int32_t nvars,
+        const int32_t nterms,
+        const int32_t * const comps,
+        const int32_t * const exps
+        )
+{
+    int32_t i, j, k;
+    int64_t off = 0;
+
+    for (i = 0; i < bld; ++i) {
+        if (blen[i] == nterms) {
+            int match = 1;
+            for (j = 0; j < nterms; ++j) {
+                if (bcomp[off+j] != comps[j]) {
+                    match = 0;
+                }
+                for (k = 0; k < nvars; ++k) {
+                    if (bexp[(off+j)*nvars+k] != exps[j*nvars+k]) {
+                        match = 0;
+                    }
+                }
+            }
+            if (match) {
+                return 1;
+            }
+        }
+        off += blen[i];
+    }
+
+    return 0;
+}
+
+/* A rank one free module is the ring, so the saturation of a submodule of
+ * R^1 is the saturation of the ideal with the same generators, which is
+ * what the ideal F4SAT computes: (x1*x4^2, x3) : x1^oo is (x3, x4^2).
+ * That also pins down the two places the ideal algorithm had to be taught
+ * about components, since with one component both of them are in play and
+ * the answer is one the ideal path can be checked against. */
+static void res_test_module_sat_rank_one(
+        void
+        )
+{
+    const int32_t lens[2]  = {1, 1};
+    const int32_t exps[8]  = {1,0,0,2,  0,0,1,0};
+    const int32_t comps[2] = {1, 1};
+    int32_t cfs[2]         = {1, 1};
+
+    const int32_t slens[1] = {1};
+    const int32_t sexps[4] = {1,0,0,0};
+    int32_t scfs[1]        = {1};
+
+    int32_t bld = 0, *blen = NULL, *bexp = NULL, *bcomp = NULL;
+    void *bcf = NULL;
+    const int64_t nterms = res_module_sat(&bld, &blen, &bexp, &bcomp, &bcf,
+            lens, exps, comps, cfs, slens, sexps, scfs, NULL /* quot */,
+            4 /* nvars */, 1 /* nrows */, 2 /* ngens */);
+
+    RES_CHECK(nterms == 2 && bld == 2,
+            "the rank one saturation has the two elements of (x3, x4^2)");
+    if (bld == 2) {
+        const int32_t c[1]  = {1};
+        const int32_t x3[4] = {0,0,1,0};
+        const int32_t x4[4] = {0,0,0,2};
+        RES_CHECK(res_sat_has(bld, blen, bexp, bcomp, 4, 1, c, x3),
+                "the rank one saturation contains x3");
+        RES_CHECK(res_sat_has(bld, blen, bexp, bcomp, 4, 1, c, x4),
+                "the rank one saturation contains x4^2, which the input "
+                "only had as x1*x4^2");
+    }
+    free_module_f4_result_data(free, &blen, &bexp, &bcomp, &bcf);
+}
+
+/* <x1*e1 + x2*e2, x3*e2> : x3^oo.  x3*e2 is in the submodule, so e2 is in
+ * the saturation, and then x1*e1 is too.  Neither is in the submodule, so
+ * a saturation that did nothing would fail both checks; and e2 is the
+ * case that made the round loop stop early when a degree 0 element in a
+ * component other than 0 was still being read as a constant. */
+static void res_test_module_sat_rank_two(
+        void
+        )
+{
+    const int32_t lens[2]  = {2, 1};
+    const int32_t exps[9]  = {1,0,0,  0,1,0,  0,0,1};
+    const int32_t comps[3] = {1, 2, 2};
+    int32_t cfs[3]         = {1, 1, 1};
+
+    const int32_t slens[1] = {1};
+    const int32_t sexps[3] = {0,0,1};
+    int32_t scfs[1]        = {1};
+
+    int32_t bld = 0, *blen = NULL, *bexp = NULL, *bcomp = NULL;
+    void *bcf = NULL;
+    const int64_t nterms = res_module_sat(&bld, &blen, &bexp, &bcomp, &bcf,
+            lens, exps, comps, cfs, slens, sexps, scfs, NULL /* quot */,
+            3 /* nvars */, 2 /* nrows */, 2 /* ngens */);
+
+    RES_CHECK(nterms == 2 && bld == 2,
+            "the rank two saturation is <e2, x1*e1>");
+    if (bld == 2) {
+        const int32_t c1[1] = {1};
+        const int32_t c2[1] = {2};
+        const int32_t one[3] = {0,0,0};
+        const int32_t x1[3]  = {1,0,0};
+        RES_CHECK(res_sat_has(bld, blen, bexp, bcomp, 3, 1, c2, one),
+                "the saturation contains e2, a generator of the free module");
+        RES_CHECK(res_sat_has(bld, blen, bexp, bcomp, 3, 1, c1, x1),
+                "the saturation contains x1*e1, which needs e2 first");
+    }
+    free_module_f4_result_data(free, &blen, &bexp, &bcomp, &bcf);
+}
+
+/* The component seeds outnumber the initial hash table slots. */
+static void res_test_module_sat_seed_capacity(void)
+{
+    const int32_t lens[] = {1}, exps[] = {1}, comps[] = {1}, cfs[] = {1};
+    const res_sat_t sat = {lens, exps, cfs, 1};
+    int32_t bld = 0, *blen = NULL, *bexp = NULL, *bcomp = NULL;
+    void *bcf = NULL;
+
+    const int64_t nterms = export_module_f4sat(malloc, &bld, &blen, &bexp,
+            &bcomp, &bcf, lens, exps, comps, cfs, NULL, 65537, 0,
+            RES_STRATEGY(RES_MORD_TOP), NULL, NULL, NULL, &sat,
+            1 /* nvars */, 16 /* nrows */, 1 /* ngens */, 4 /* ht size */,
+            1, 0, 2, 1, 0);
+
+    RES_CHECK(nterms == 1 && bld == 1 && blen[0] == 1
+            && bexp[0] == 0 && bcomp[0] == 1 && ((int32_t *)bcf)[0] == 1,
+            "saturating <x*e1> by x in rank 16 gives <e1>");
+    free_module_f4_result_data(free, &blen, &bexp, &bcomp, &bcf);
+}
+
+/* Over S/J the component 0 part of the answer is J : f^oo, not J, and
+ * every element of it is in the saturation in every component.  Here
+ * J = (x1^2*x2) and f = x1, so J : f^oo is (x2), and x2*e1 and x2*e2 are
+ * both in the answer although neither is in the submodule <x3*e1, x3*e2>
+ * and neither is in J. */
+static void res_test_module_sat_quotient(
+        void
+        )
+{
+    const int32_t lens[2]  = {1, 1};
+    const int32_t exps[6]  = {0,0,1,  0,0,1};
+    const int32_t comps[2] = {1, 2};
+    int32_t cfs[2]         = {1, 1};
+
+    const int32_t qlens[1] = {1};
+    const int32_t qexps[3] = {2,1,0};
+    int32_t qcfs[1]        = {1};
+    const res_quot_t quot  = {qlens, qexps, qcfs, 1};
+
+    const int32_t slens[1] = {1};
+    const int32_t sexps[3] = {1,0,0};
+    int32_t scfs[1]        = {1};
+
+    int32_t bld = 0, *blen = NULL, *bexp = NULL, *bcomp = NULL;
+    void *bcf = NULL;
+    const int64_t nterms = res_module_sat(&bld, &blen, &bexp, &bcomp, &bcf,
+            lens, exps, comps, cfs, slens, sexps, scfs, &quot,
+            3 /* nvars */, 2 /* nrows */, 2 /* ngens */);
+
+    RES_CHECK(nterms > 0, "the saturation over a quotient is nonempty");
+    if (bld > 0) {
+        const int32_t c1[1] = {1};
+        const int32_t c2[1] = {2};
+        const int32_t x2[3] = {0,1,0};
+        RES_CHECK(res_sat_has(bld, blen, bexp, bcomp, 3, 1, c1, x2),
+                "x2*e1 is in the saturation, from J : f^oo");
+        RES_CHECK(res_sat_has(bld, blen, bexp, bcomp, 3, 1, c2, x2),
+                "x2*e2 is in it too: the one stored copy of an element of "
+                "J : f^oo is written out once per component");
+    }
+    free_module_f4_result_data(free, &blen, &bexp, &bcomp, &bcf);
+}
+
+/* What the entry point refuses, as opposed to what it gets wrong. */
+static void res_test_module_sat_rejects_bad_input(
+        void
+        )
+{
+    const int32_t lens[1]  = {1};
+    const int32_t exps[3]  = {1,0,0};
+    const int32_t comps[1] = {1};
+    int32_t cfs[1]         = {1};
+
+    const int32_t slens[2] = {1, 1};
+    const int32_t sexps[6] = {0,1,0,  0,0,1};
+    int32_t scfs[2]        = {1, 1};
+
+    int32_t bld = 0, *blen = NULL, *bexp = NULL, *bcomp = NULL;
+    void *bcf = NULL;
+
+
+    /* two polynomials to saturate by */
+    const res_sat_t two = {slens, sexps, scfs, 2};
+    RES_CHECK(export_module_f4sat(malloc, &bld, &blen, &bexp, &bcomp, &bcf,
+                lens, exps, comps, cfs, NULL, 65537, 0,
+                RES_STRATEGY(RES_MORD_TOP), NULL, NULL, NULL, &two,
+                3, 1, 1, 12, 1, 0, 2, 1, 0) == 0,
+            "saturating by two polynomials is refused");
+
+    /* no polynomial at all */
+    RES_CHECK(export_module_f4sat(malloc, &bld, &blen, &bexp, &bcomp, &bcf,
+                lens, exps, comps, cfs, NULL, 65537, 0,
+                RES_STRATEGY(RES_MORD_TOP), NULL, NULL, NULL, NULL,
+                3, 1, 1, 12, 1, 0, 2, 1, 0) == 0,
+            "a saturation with no polynomial to saturate by is refused");
+
+    /* a degree limit, which a saturation step does not respect */
+    const res_sat_t one = {slens, sexps, scfs, 1};
+    const int32_t maxdeg[1] = {3};
+    res_stop_t stop = res_stop_none();
+    stop.max_degree = maxdeg;
+    RES_CHECK(export_module_f4sat(malloc, &bld, &blen, &bexp, &bcomp, &bcf,
+                lens, exps, comps, cfs, NULL, 65537, 0,
+                RES_STRATEGY(RES_MORD_TOP), NULL, &stop, NULL, &one,
+                3, 1, 1, 12, 1, 0, 2, 1, 0) == 0,
+            "a degree limit on a saturation is refused");
+
+    /* Invalid saturating polynomials must be rejected before the kernel
+     * reads 32-bit coefficients or imports narrowed exponents. */
+    const int32_t empty[1] = {0};
+    const int32_t negative_len[1] = {-1};
+    const int32_t negative_exp[3] = {-1,0,0};
+#ifndef EXP32
+    const int32_t wide_exp[3] = {EXP_MAX + 1,0,0};
+#endif
+    const int32_t wide_degree[3] = {EXP_MAX,1,0};
+    int32_t zero[1] = {0};
+    int32_t zero_mod_p[1] = {65537};
+    const struct {
+        uint32_t fc;
+        const int32_t *lens;
+        const int32_t *exps;
+        int32_t *cfs;
+        const char *message;
+    } bad[] = {
+        {101, slens, sexps, scfs, "8-bit saturation is refused"},
+        {32003, slens, sexps, scfs, "16-bit saturation is refused"},
+        {65537, empty, sexps, scfs, "an empty saturating polynomial is refused"},
+        {65537, negative_len, sexps, scfs, "a negative term count is refused"},
+        {65537, slens, sexps, zero, "a zero saturating coefficient is refused"},
+        {65537, slens, sexps, zero_mod_p, "a coefficient zero modulo p is refused"},
+        {65537, slens, negative_exp, scfs, "a negative saturating exponent is refused"},
+#ifndef EXP32
+        {65537, slens, wide_exp, scfs, "a wide saturating exponent is refused"},
+#endif
+        {65537, slens, wide_degree, scfs, "a wide saturating degree is refused"}
+    };
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); ++i) {
+        const res_sat_t invalid = {bad[i].lens, bad[i].exps, bad[i].cfs, 1};
+        RES_CHECK(export_module_f4sat(malloc, &bld, &blen, &bexp, &bcomp, &bcf,
+                    lens, exps, comps, cfs, NULL, bad[i].fc, 0,
+                    RES_STRATEGY(RES_MORD_TOP), NULL, NULL, NULL, &invalid,
+                    3, 1, 1, 12, 1, 0, 2, 1, 0) == 0
+                && bld == 0 && blen == NULL && bexp == NULL
+                && bcomp == NULL && bcf == NULL, bad[i].message);
+    }
+}
+
 int main(void)
 {
+    res_test_module_sat_rank_one();
+    res_test_module_sat_rank_two();
+    res_test_module_sat_seed_capacity();
+    res_test_module_sat_quotient();
+    res_test_module_sat_rejects_bad_input();
     res_test_quotient_corpus();
     res_test_quotient_pair_blocks();
     res_test_quotient_many_components();
