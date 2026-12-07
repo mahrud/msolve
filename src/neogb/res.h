@@ -525,6 +525,74 @@ void free_module_resolution_result_data(
         void **dcf
         );
 
+/* A graded free resolution of the cokernel of the caller's matrix, through
+ * max_level, over the polynomial ring or the quotient described by quot.
+ * The first differential is the caller's matrix with coefficients reduced
+ * modulo the characteristic. Each following differential generates the
+ * full kernel over the specified ring. The output can be nonminimal.
+ *
+ * Use the sparse layout of export_module_resolution. Supply each nonzero
+ * term once. A column of length zero requires col_degs, in the same layout
+ * as row_degs but indexed by source generators. For nonempty columns these
+ * degrees can be inferred; any supplied degrees must agree with the terms.
+ * nr_gens may be zero, yielding just F_0. If the input has no stored terms,
+ * exps, comps, and cfs may be NULL.
+ *
+ * max_level must be positive and below INT32_MAX. A final kernel computation
+ * determines whether the last level is injective. is_complete is one if
+ * the resolution ends at or before max_level, and zero if it is truncated.
+ * The complex is exact below its last reported level, and also exact there
+ * when is_complete is one. A NULL quot selects the polynomial ring.
+ *
+ * nlevels counts F_0 and each subsequent free module. mdegs has
+ * res_grading_len(grading) entries per generator, ordered by level, in the
+ * caller's original grading with torsion coordinates reduced to their
+ * canonical residues. Terms, columns and components follow the same
+ * format as export_module_resolution.
+ *
+ * Use the position-over-term elimination order of RES_SYZ_OF_INPUT and
+ * exact linear algebra (la_option 1 or 2; 0 defaults to 2). The field must
+ * have prime characteristic below 2^31. The quotient relations must be
+ * homogeneous for the chosen grading.
+ *
+ * The return value is the total number of stored terms. nlevels is zero
+ * on failure and positive even on success with zero terms. The arrays are
+ * allocated with mallocp; use free_module_resolution_result_data to free
+ * them, including any non-NULL arrays on allocation failure. Arrays with
+ * no entries are NULL.
+ */
+int64_t export_module_input_resolution(
+        void *(*mallocp) (size_t),
+        int32_t *nlevels,
+        int32_t *is_complete,
+        int32_t **ranks,
+        int32_t **mdegs,
+        int32_t **dlen,
+        int32_t **dexp,
+        int32_t **dcomp,
+        void **dcf,
+        const int32_t *lens,
+        const int32_t *exps,
+        const int32_t *comps,
+        const void *cfs,
+        const int32_t *row_degs,
+        const int32_t *col_degs,
+        const uint32_t field_char,
+        const int32_t mon_order,
+        const res_strat_t *strat,
+        const res_grading_t *grading,
+        const res_quot_t *quot,
+        const int32_t nr_vars,
+        const int32_t nr_rows,
+        const int32_t nr_gens,
+        const int32_t max_level,
+        const int32_t ht_size,
+        const int32_t nr_threads,
+        const int32_t max_nr_pairs,
+        const int32_t la_option,
+        const int32_t info_level
+        );
+
 #define RES_MTAB_MAXLEN 64  /* slots the inline degshift holds */
 
 #ifdef __cplusplus

@@ -825,6 +825,223 @@ static void res_test_module_sat_rejects_bad_input(
     }
 }
 
+static int32_t res_test_input_resolution(
+        res_res_t *r,
+        const int32_t *lens,
+        const int32_t *exps,
+        const int32_t *comps,
+        const int32_t *cfs,
+        const int32_t *row_degs,
+        const int32_t *col_degs,
+        const res_grading_t *grading,
+        const res_quot_t *quot,
+        const int32_t nv,
+        const int32_t nrows,
+        const int32_t ncols,
+        const int32_t bound
+        )
+{
+    int32_t complete;
+    void *out_cf = NULL;
+    r->nterms = export_module_input_resolution(malloc, &r->nlv, &complete,
+            &r->ranks, &r->degs, &r->dlen, &r->dexp, &r->dcomp, &out_cf,
+            lens, exps, comps, cfs, row_degs, col_degs, RES_FC, 0, NULL,
+            grading, quot, nv, nrows, ncols, bound, 12, 1, 0, 2, 0);
+    r->dcf = out_cf;
+    return complete;
+}
+
+static void res_test_periodic_input_resolution(void)
+{
+    /* In k[x]/(x^2), the kernel and image of multiplication by x are
+     * both (x), so the entire requested prefix has a known kernel. */
+    const int32_t lens[] = {1}, exps[] = {1}, qexps[] = {2};
+    const int32_t comps[] = {1}, cfs[] = {-1}, qcfs[] = {1};
+    const res_quot_t quot = {lens, qexps, qcfs, 1};
+    res_res_t r;
+    const int32_t bound = 6;
+    const int32_t complete = res_test_input_resolution(&r, lens, exps,
+            comps, cfs, NULL, NULL, NULL, &quot, 1, 1, 1, bound);
+
+    RES_CHECK(r.nlv == bound + 1 && r.nterms == bound && !complete,
+            "a periodic resolution has a differential at every requested level");
+    if (r.nlv == bound + 1 && r.nterms == bound) {
+        for (int32_t i = 0; i < r.nlv; ++i) {
+            RES_CHECK(r.ranks[i] == 1 && r.degs[i] == i,
+                    "the periodic resolution has rank one and degree i");
+        }
+        for (int32_t i = 0; i < bound; ++i) {
+            RES_CHECK(r.dlen[i] == 1 && r.dexp[i] == 1 && r.dcomp[i] == 1
+                    && r.dcf[i] == (i == 0 ? RES_FC - 1 : 1),
+                    "every map is a nonzero multiple of x over the quotient");
+        }
+    }
+    res_free_resolution(&r);
+}
+
+static void res_test_multigraded_input_resolution(void)
+{
+    /* (x-y)(x+y) = x^2-y^2. In the polynomial ring cancellation shows
+     * that each factor generates the other's annihilator in the quotient. */
+    const int32_t lens[] = {2}, exps[] = {1,0, 0,1}, comps[] = {2,2};
+    const int32_t cfs[] = {2,-2}, qexps[] = {2,0, 0,2}, qcfs[] = {1,-1};
+    const res_quot_t quot = {lens, qexps, qcfs, 1};
+    const int32_t order[] = {3}, degs[] = {1,2,1, 1,2,1};
+    const res_grading_t grading = {2, 1, order, degs, NULL};
+    const int32_t rows[] = {1,-7,0, 3,-8,-1};
+    const int32_t cols[] = {4,-6,0};
+    res_res_t r;
+    const int32_t complete = res_test_input_resolution(&r, lens, exps,
+            comps, cfs, rows, cols, &grading, &quot, 2, 2, 1, 4);
+
+    RES_CHECK(r.nlv == 5 && r.nterms == 8 && !complete,
+            "the nonmonomial quotient has four maps in its requested prefix");
+    if (r.nlv == 5 && r.nterms == 8) {
+        RES_CHECK(r.ranks[0] == 2, "the unused ambient row is preserved");
+        RES_CHECK(memcmp(r.degs, (int32_t[]){1,-7,0, 3,-8,2},
+                    6 * sizeof(int32_t)) == 0,
+                "ambient degrees preserve shifts and canonicalize torsion");
+        for (int32_t i = 1; i < r.nlv; ++i) {
+            const int32_t want[] = {3 + i, -8 + 2 * i, (2 + i) % 3};
+            RES_CHECK(r.ranks[i] == 1 && r.dlen[i-1] == 2
+                    && memcmp(r.degs + 3 * (i + 1), want, sizeof(want)) == 0,
+                    "each periodic generator has the translated multidegree");
+            const int32_t t = 2 * (i - 1);
+            const int32_t ratio = i % 2 == 0 ? 1 : RES_FC - 1;
+            RES_CHECK(r.dcomp[t] == (i == 1 ? 2 : 1)
+                    && r.dcomp[t+1] == r.dcomp[t]
+                    && memcmp(r.dexp + 2 * t, exps, sizeof(exps)) == 0
+                    && r.dcf[t] != 0 && r.dcf[t+1] == r.dcf[t] * ratio % RES_FC,
+                    "the maps alternate nonzero multiples of x-y and x+y");
+        }
+        RES_CHECK(r.dcf[0] == 2, "the first differential keeps the input scaling");
+    }
+    res_free_resolution(&r);
+}
+
+static void res_test_terminating_input_resolution(void)
+{
+    const int32_t qlens[] = {1}, qexps[] = {2}, qcfs[] = {1};
+    const res_quot_t quot = {qlens, qexps, qcfs, 1};
+    /* The second column is zero in the quotient, but its generator
+     * remains present, just as the explicitly empty first column does. */
+    const int32_t lens[] = {0,1}, comps[] = {1}, cols[] = {-3,2};
+    res_res_t r;
+    int32_t complete = res_test_input_resolution(&r, lens, qexps, comps,
+            qcfs, NULL, cols, NULL, &quot, 1, 1, 2, 2);
+    RES_CHECK(r.nlv == 3 && r.nterms == 3 && complete,
+            "the identity on the two zero columns ends the resolution at the bound");
+    if (r.nlv == 3 && r.nterms == 3) {
+        RES_CHECK(r.ranks[1] == 2 && r.ranks[2] == 2
+                && r.dlen[0] == 0 && r.dlen[1] == 1 && r.dexp[0] == 2,
+                "d1 preserves both the empty column and the lift of x^2");
+        const int distinct_rows = r.dcomp[1] >= 1 && r.dcomp[1] <= 2
+                && r.dcomp[2] == 3 - r.dcomp[1];
+        RES_CHECK(r.dlen[2] == 1 && r.dlen[3] == 1
+                && r.dexp[1] == 0 && r.dexp[2] == 0
+                && distinct_rows
+                && r.dcf[1] == 1 && r.dcf[2] == 1,
+                "the kernel contains one unit vector for each zero column");
+        RES_CHECK(distinct_rows && r.degs[1] == -3 && r.degs[2] == 2
+                && r.degs[3] == cols[r.dcomp[1] - 1]
+                && r.degs[4] == cols[r.dcomp[2] - 1],
+                "unit syzygies inherit their input generators' shifts");
+    }
+    res_free_resolution(&r);
+
+    complete = res_test_input_resolution(&r, NULL, NULL, NULL, NULL, NULL,
+            NULL, NULL, &quot, 1, 1, 0, 3);
+    RES_CHECK(r.nlv == 1 && complete && r.nterms == 0 && r.dlen == NULL
+            && r.ranks[0] == 1, "an empty presentation resolves a free module");
+    res_free_resolution(&r);
+
+    complete = res_test_input_resolution(&r, lens, NULL, NULL, NULL, NULL,
+            cols, NULL, &quot, 1, 1, 1, 1);
+    RES_CHECK(r.nlv == 2 && !complete && r.nterms == 0 && r.dlen[0] == 0
+            && r.dexp == NULL, "a zero-term result can be truncated");
+    res_free_resolution(&r);
+
+    complete = res_test_input_resolution(&r, lens, NULL, NULL, NULL, NULL,
+            NULL, NULL, &quot, 1, 1, 1, 1);
+    RES_CHECK(r.nlv == 0 && !complete && r.ranks == NULL,
+            "an empty input column needs a source degree");
+    res_free_resolution(&r);
+
+    complete = res_test_input_resolution(&r, qlens, qexps, comps, qcfs,
+            NULL, NULL, NULL, &quot, 1, 1, 1, 0);
+    RES_CHECK(r.nlv == 0 && !complete && r.ranks == NULL,
+            "an input resolution needs an explicit positive level bound");
+    res_free_resolution(&r);
+}
+
+/* The ring relations must fit the exponent table even when the empty
+ * matrix lets the resolution finish without constructing a graph basis. */
+static void res_test_empty_weighted_quotient(void)
+{
+    const int32_t one = 1, exponent = EXP_MAX / 2 + 1, weight = 2;
+    const res_quot_t quot = {&one, &exponent, &one, 1};
+    const res_grading_t grading = {.r = 1, .degs = &one, .heft = &weight};
+    res_res_t r;
+    const int32_t complete = res_test_input_resolution(&r, NULL, NULL, NULL,
+            NULL, NULL, NULL, &grading, &quot, 1, 1, 0, 1);
+    RES_CHECK(r.nlv == 0 && !complete && r.ranks == NULL,
+            "an empty presentation rejects an unrepresentable quotient relation");
+    res_free_resolution(&r);
+}
+
+static void res_test_redundant_polynomial_presentation(void)
+{
+    /* [2x 3x] has kernel generated by a constant vector; the kernel
+     * of that vector is zero over k[x]. */
+    const int32_t lens[] = {1,1}, exps[] = {1,1}, comps[] = {1,1};
+    const int32_t cfs[] = {2,3};
+    res_res_t r;
+    const int32_t complete = res_test_input_resolution(&r, lens, exps, comps,
+            cfs, NULL, NULL, NULL, NULL, 1, 1, 2, 4);
+    RES_CHECK(r.nlv == 3 && r.nterms == 4 && complete,
+            "the redundant polynomial presentation terminates after one kernel");
+    if (r.nlv == 3 && r.nterms == 4) {
+        RES_CHECK(r.ranks[1] == 2 && r.ranks[2] == 1
+                && r.dcf[0] == 2 && r.dcf[1] == 3
+                && r.dlen[2] == 2 && r.dexp[2] == 0 && r.dexp[3] == 0,
+                "both input columns are present and the first syzygy is constant");
+        RES_CHECK(res_composite_is_zero(&r, 1, (uint32_t[]){1}),
+                "the constant vector spans the polynomial kernel");
+    }
+    res_free_resolution(&r);
+}
+
+static int res_input_allocs_remaining;
+
+static void *res_input_test_malloc(size_t n)
+{
+    return res_input_allocs_remaining-- > 0 ? malloc(n) : NULL;
+}
+
+static void res_test_input_resolution_allocation_failure(void)
+{
+    const int32_t lens[] = {1}, exps[] = {1}, comps[] = {1}, cfs[] = {1};
+    for (int32_t i = 0; i < 6; ++i) {
+        res_res_t r;
+        int32_t complete;
+        void *out_cf;
+        res_input_allocs_remaining = i;
+        r.nterms = export_module_input_resolution(res_input_test_malloc,
+                &r.nlv, &complete, &r.ranks, &r.degs, &r.dlen, &r.dexp,
+                &r.dcomp, &out_cf, lens, exps, comps, cfs, NULL, NULL,
+                RES_FC, 0, NULL, NULL, NULL, 1, 1, 1, 1, 12, 1, 0, 2, 0);
+        r.dcf = out_cf;
+        RES_CHECK(r.nterms == 0 && r.nlv == 0 && !complete,
+                "failure to allocate any output array invalidates the result");
+        const void *arrays[] = {r.ranks, r.degs, r.dlen, r.dexp, r.dcomp, r.dcf};
+        for (int32_t j = 0; j < 6; ++j) {
+            RES_CHECK((arrays[j] != NULL) == (j < i),
+                    "the caller can release every successful output allocation");
+        }
+        res_free_resolution(&r);
+    }
+}
+
 int main(void)
 {
     res_test_module_sat_rank_one();
@@ -838,5 +1055,11 @@ int main(void)
     res_test_quotient_empty_basis();
     res_test_quotient_rejects_bad_input();
     res_test_quotient_syzygies();
+    res_test_periodic_input_resolution();
+    res_test_multigraded_input_resolution();
+    res_test_terminating_input_resolution();
+    res_test_empty_weighted_quotient();
+    res_test_redundant_polynomial_presentation();
+    res_test_input_resolution_allocation_failure();
     return res_test_failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }

@@ -56,6 +56,7 @@
 #include "res_frame.c"   /* Schreyer frame construction */
 #include "res_diff.c"    /* nonminimal differential of the frame */
 #include "res_module.c"  /* Groebner bases of submodules of a free module */
+#include "res_input.c"   /* bounded resolutions of input presentations */
 #include "multi.c"    /* applying traces at several primes at once */
 #include "sba.c"      /* implemenation of sba algorithm */
 #include "nf.c"       /* implemenation of normal form algorithm */

@@ -53,6 +53,7 @@ EXTRA_DIST	=		basis.h \
 								res_diff.c \
 								res_frame.c \
 								res_grading.c \
+								res_input.c \
 								res_module.c \
 								res_order.c \
 								meta_data.c \
