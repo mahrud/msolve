@@ -525,6 +525,59 @@ void free_module_resolution_result_data(
         void **dcf
         );
 
+/* Export the complete minimal graded free resolution of the cokernel of
+ * the supplied matrix over a polynomial ring. Use the same homogeneous
+ * input as export_module_resolution, with at least one column and at
+ * least one term per column. Each stored coefficient must be nonzero
+ * in the prime field.
+ * The bases at all levels, including F_0, may change. Every surviving
+ * differential term has positive degree.
+ *
+ * The arrays use the flat layout of export_module_resolution, with mdegs
+ * holding res_grading_len(grading) entries per generator. These are the
+ * full multidegrees in the input coordinates, with torsion residues in
+ * [0, order). The export fails if a degree coordinate exceeds int32_t.
+ *
+ * Minimization requires the complete frame, so this entry point has no
+ * truncation limits. For a singly graded complete intersection generated
+ * in one degree, the Koszul matrices can be built directly from the
+ * lowest degree part of the basis. With verify != 0 the products of
+ * adjacent minimal differentials are checked exactly.
+ *
+ * Returns the total term count. A successful result has nlevels >= 1.
+ * Free cokernels return just F_0, of rank zero for the zero module, and
+ * have zero terms. Arrays of length zero are NULL. On failure the return
+ * value and nlevels are both zero. Release any non-NULL arrays with
+ * free_module_resolution_result_data, even on failure. */
+int64_t export_module_minimal_resolution(
+        void *(*mallocp) (size_t),
+        int32_t *nlevels,
+        int32_t **ranks,
+        int32_t **mdegs,
+        int32_t **dlen,
+        int32_t **dexp,
+        int32_t **dcomp,
+        void **dcf,
+        const int32_t *lens,
+        const int32_t *exps,
+        const int32_t *comps,
+        const void *cfs,
+        const int32_t *row_degs,
+        const uint32_t field_char,
+        const int32_t mon_order,
+        const res_strat_t *strat,
+        const res_grading_t *grading,
+        const int32_t nr_vars,
+        const int32_t nr_rows,
+        const int32_t nr_gens,
+        const int32_t verify,
+        const int32_t ht_size,
+        const int32_t nr_threads,
+        const int32_t max_nr_pairs,
+        const int32_t la_option,
+        const int32_t info_level
+        );
+
 /* A graded free resolution of the cokernel of the caller's matrix, through
  * max_level, over the polynomial ring or the quotient described by quot.
  * The first differential is the caller's matrix with coefficients reduced

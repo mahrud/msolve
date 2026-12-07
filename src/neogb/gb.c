@@ -57,6 +57,7 @@
 #include "res_diff.c"    /* nonminimal differential of the frame */
 #include "res_betti.c"   /* rank extraction, Betti tables, Hilbert numerator */
 #include "res_module.c"  /* Groebner bases of submodules of a free module */
+#include "res_minimal.c" /* minimal graded free resolution matrices */
 #include "res_input.c"   /* bounded resolutions of input presentations */
 #include "multi.c"    /* applying traces at several primes at once */
 #include "sba.c"      /* implemenation of sba algorithm */
