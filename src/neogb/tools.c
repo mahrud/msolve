@@ -60,13 +60,22 @@ double realtime(void)
 #endif
 }
 
-/* binary min heap of column indices */
+/* Each heap entry indexes a word of 64 pending columns. Only a
+ * transition between an empty and a nonempty word changes the heap. */
 static inline void push_column_to_heap(
         hm_t *heap,
         len_t *nh,
-        const hm_t c
+        uint64_t *bits,
+        const hm_t column
         )
 {
+    const hm_t c = column / 64;
+    const uint64_t mask = UINT64_C(1) << (column % 64);
+    if (bits[c] != 0) {
+        bits[c] |= mask;
+        return;
+    }
+    bits[c] = mask;
     len_t i = (*nh)++;
     while (i > 0) {
         const len_t p = (i-1) / 2;
@@ -81,10 +90,16 @@ static inline void push_column_to_heap(
 
 static inline hm_t pop_column_from_heap(
         hm_t *heap,
-        len_t *nh
+        len_t *nh,
+        uint64_t *bits
         )
 {
-    const hm_t min  = heap[0];
+    const hm_t word = heap[0];
+    const hm_t min = 64 * word + (hm_t)__builtin_ctzll(bits[word]);
+    bits[word] &= bits[word] - 1;
+    if (bits[word] != 0) {
+        return min;
+    }
     const hm_t last = heap[--(*nh)];
     const len_t n   = *nh;
     len_t i = 0;

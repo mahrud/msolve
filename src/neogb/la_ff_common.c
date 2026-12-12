@@ -1711,13 +1711,13 @@ static void LA_FF(probabilistic_sparse_reduced_echelon_form)(
  * only visits the columns that are nonzero at some point: they are kept
  * in a min heap and processed in increasing order. For very sparse rows
  * this avoids clearing and scanning the dense row over all columns.
- * dr and mark have to be zero on all ncols columns and are zero again on
- * return, heap and rem need space for ncols entries. The products are
+ * dr and bits are zero on entry and again on return. The heap needs
+ * one index per 64 columns and rem one per column. The products are
  * accumulated with the correction by fc^2 known from the 31 bit kernels,
  * which works for all supported field characteristics. */
 static hm_t *LA_FF(reduce_sparse_row_by_pivots)(
         int64_t *dr,
-        uint8_t *mark,
+        uint64_t *bits,
         hm_t *heap,
         hm_t *rem,
         const hm_t * const cols,
@@ -1746,12 +1746,10 @@ static hm_t *LA_FF(reduce_sparse_row_by_pivots)(
 
     for (j = 0; j < len; ++j) {
         dr[cols[j]]   = (int64_t)cfs[j];
-        mark[cols[j]] = 1;
-        push_column_to_heap(heap, &nh, cols[j]);
+        push_column_to_heap(heap, &nh, bits, cols[j]);
     }
     while (nh > 0) {
-        const hm_t c  = pop_column_from_heap(heap, &nh);
-        mark[c] = 0;
+        const hm_t c = pop_column_from_heap(heap, &nh, bits);
         if (dr[c] == 0) {
             continue;
         }
@@ -1780,10 +1778,7 @@ static hm_t *LA_FF(reduce_sparse_row_by_pivots)(
         dr[c] = 0;
         for (j = 1; j < plen; ++j) {
             const hm_t d = ds[j];
-            if (mark[d] == 0) {
-                mark[d] = 1;
-                push_column_to_heap(heap, &nh, d);
-            }
+            push_column_to_heap(heap, &nh, bits, d);
 #ifdef LA_WIDE
             dr[d] = ff64_submul(dr[d], pcfs[j], mm, &f);
 #else
@@ -1880,14 +1875,19 @@ static void LA_FF(exact_sparse_reduced_echelon_form)(
         apl = apl / mat->nru + 1;
     }
 
+    /* Estimate fill from the input length times the mean pivot length.
+     * In large modules the graph relations introduce many more terms
+     * during reduction, so switch to dense rows sooner. */
+    const uint64_t sparse_limit = st->ncomp >= 8 ? 1024 : 64;
     int64_t *dr  = (int64_t *)calloc(
             (uint64_t)ncols * nthrds, sizeof(int64_t));
-    uint8_t *mark = NULL;
+    const size_t words = ((size_t)ncols + 63) / 64;
+    uint64_t *bits = NULL;
     hm_t *heap    = NULL;
     hm_t *rem     = NULL;
     if (sparse_rows) {
-        mark = (uint8_t *)calloc((uint64_t)ncols * nthrds, sizeof(uint8_t));
-        heap = (hm_t *)malloc((uint64_t)ncols * nthrds * sizeof(hm_t));
+        bits = calloc(words * nthrds, sizeof(*bits));
+        heap = malloc(words * nthrds * sizeof(*heap));
         rem  = (hm_t *)malloc((uint64_t)ncols * nthrds * sizeof(hm_t));
     }
     /* the rows which fill at least 1/32 of their remaining columns are
@@ -2004,7 +2004,7 @@ static void LA_FF(exact_sparse_reduced_echelon_form)(
             const hm_t * const ds = npiv + OFFSET;
             const uint64_t rc = ncols - ds[0];
             const int sparse  = pre == 0 && sparse_rows
-                && (uint64_t)len * 32 < rc && (uint64_t)len * apl * 64 < rc;
+                && (uint64_t)len * apl <= (rc - 1) / sparse_limit;
             k = 0;
             if (pre) {
                 /* take the remainder of the row from its lane, it only
@@ -2043,8 +2043,9 @@ static void LA_FF(exact_sparse_reduced_echelon_form)(
                 hm_t *prev      = npiv;
                 LA_CF_T *pcfs   = cfs;
                 if (sparse) {
+                    const size_t tw = (size_t)omp_get_thread_num() * words;
                     npiv = mat->tr[i] = LA_FF(reduce_sparse_row_by_pivots)(
-                            drl, mark + tn, heap + tn, rem + tn, prev + OFFSET,
+                            drl, bits + tw, heap + tw, rem + tn, prev + OFFSET,
                             pcfs, prev[LENGTH], mat, pivs, i, mh, bi,
                             st->trace_level == LEARN_TRACER, st);
                     /* the first time cfs belongs to tbr */
@@ -2114,7 +2115,7 @@ static void LA_FF(exact_sparse_reduced_echelon_form)(
         }
         free(kpivs);
         free(dr);
-        free(mark);
+        free(bits);
         free(heap);
         free(rem);
         mat->np = 0;
@@ -2163,7 +2164,7 @@ static void LA_FF(exact_sparse_reduced_echelon_form)(
                     const hm_t * const ds = pivs[k] + OFFSET;
                     sc  = ds[0];
                     const uint64_t rc = ncols - sc;
-                    if ((uint64_t)len * 32 < rc && (uint64_t)len * apl * 64 < rc) {
+                    if (sparse_rows && (uint64_t)len * apl <= (rc - 1) / sparse_limit) {
                         if (clean == 0) {
                             memset(dr, 0, (uint64_t)ncols * sizeof(int64_t));
                             clean = 1;
@@ -2172,7 +2173,7 @@ static void LA_FF(exact_sparse_reduced_echelon_form)(
                         pivs[k]     = NULL;
                         pivs[k] = mat->tr[npivs++] =
                             LA_FF(reduce_sparse_row_by_pivots)(
-                                    dr, mark, heap, rem, prev + OFFSET, cfs, len,
+                                    dr, bits, heap, rem, prev + OFFSET, cfs, len,
                                     mat, pivs, cf_array_pos, mh, bi, 0, st);
                         free(prev);
                         free(cfs);
@@ -2207,7 +2208,7 @@ static void LA_FF(exact_sparse_reduced_echelon_form)(
     pivs  = NULL;
     free(dr);
     dr  = NULL;
-    free(mark);
+    free(bits);
     free(heap);
     free(rem);
 }
