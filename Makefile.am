@@ -179,6 +179,7 @@ neogb_res_minimal_SOURCES = test/neogb/res/minimal.c $(res_test_sources)
 EXTRA_DIST = test/neogb/res/grassmannian.m2 \
 	     test/neogb/res/module_comparisons.m2 \
 	     doc/module-resolutions.md \
+	     doc/weight-orbits/weight-orbits.tex \
 	     doc/weight-orbits/verify.py \
 	     test/neogb/res/res_reference.m2 \
 	     test/neogb/order/block_reference.m2

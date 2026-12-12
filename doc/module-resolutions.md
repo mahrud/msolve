@@ -48,6 +48,13 @@ The packed weights require at most 63 variables and enough bits for
 each coordinate and a guard bit. If the checks fail, msolve uses the
 ordinary rank computation.
 
+The [weight orbit manuscript](weight-orbits/weight-orbits.tex) proves
+the rank bounds and works out the first three levels of Gr(3,7) over
+the integers. Its [companion program](weight-orbits/verify.py) recovers
+the gradings and signed permutations directly from the equations for
+Gr(3,7) and two small diagonals in products of projective spaces.
+Run it with `python3 doc/weight-orbits/verify.py` (Python 3.9 or later).
+
 Use a positive `max_level` to request an exact prefix of the table.
 The Betti computation still needs a frame through the following level.
 Requesting the differential matrices or exact verification computes

@@ -1,0 +1,1190 @@
+\documentclass[11pt,letterpaper]{article}
+\usepackage[margin=1.08in,headheight=16pt,headsep=19pt,footskip=30pt]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amsthm,mathtools}
+\usepackage{newpxtext,newpxmath}
+\usepackage[scaled=.92]{sourcesanspro}
+\usepackage[scaled=.96]{inconsolata}
+\usepackage{microtype,booktabs,array,enumitem,fancyhdr,titlesec,xcolor}
+\definecolor{ink}{HTML}{153751}
+\definecolor{accent}{HTML}{006C68}
+\usepackage[colorlinks,linkcolor=accent,citecolor=accent,urlcolor=accent,
+ pdfauthor={},pdftitle={Computing syzygies by orbits of weights},
+ pdfsubject={Schreyer frames, integral Betti numbers and Cox gradings}]{hyperref}
+\pagestyle{fancy}\fancyhf{}
+\fancyhead[L]{\small\sffamily\color{ink}Computing syzygies by orbits of weights}
+\fancyhead[R]{\small\sffamily\color{accent}\nouppercase{\leftmark}}
+\renewcommand{\sectionmark}[1]{\markboth{\thesection\quad #1}{}}
+\fancyfoot[C]{\sffamily\small\thepage}
+\renewcommand{\headrulewidth}{.3pt}
+\titleformat{\section}{\Large\sffamily\bfseries\color{ink}}{\textcolor{accent}{\thesection}}{.65em}{}
+\titleformat{\subsection}{\large\sffamily\bfseries\color{ink}}{\thesubsection}{.7em}{}
+\titlespacing*{\section}{0pt}{2.4ex plus 1ex}{1ex}
+\titlespacing*{\subsection}{0pt}{1.9ex plus .5ex}{.5ex}
+\setlist{itemsep=.2ex,topsep=.6ex,leftmargin=*}
+\setlength{\emergencystretch}{1em}
+\raggedbottom
+\clubpenalty=9000 \widowpenalty=9000 \displaywidowpenalty=9000
+\newtheorem{theorem}{Theorem}[section]
+\newtheorem{lemma}[theorem]{Lemma}
+\newtheorem{proposition}[theorem]{Proposition}
+\newtheorem{corollary}[theorem]{Corollary}
+\theoremstyle{definition}
+\newtheorem{example}[theorem]{Example}
+\newcommand{\Z}{\mathbb Z}
+\newcommand{\Q}{\mathbb Q}
+\newcommand{\F}{\mathbb F}
+\newcommand{\PP}{\mathbb P}
+\newcommand{\OO}{\mathcal O}
+\newcommand{\orb}{\mathcal W}
+\newcommand{\mm}{\mathfrak m}
+\newcommand{\kk}{\Bbbk}
+\newcommand{\eps}{\varepsilon}
+\newcommand{\Sym}{\mathfrak S}
+\newcommand{\1}[1]{\mathbf{1}_{#1}}
+\DeclareMathOperator{\Tor}{Tor}
+\DeclareMathOperator{\coker}{coker}
+\DeclareMathOperator{\rk}{rank}
+\DeclareMathOperator{\Gr}{Gr}
+\DeclareMathOperator{\Cl}{Cl}
+\DeclareMathOperator{\Cox}{Cox}
+\DeclareMathOperator{\im}{im}
+\DeclareMathOperator{\inm}{in}
+\DeclareMathOperator{\lcm}{lcm}
+\DeclareMathOperator{\tors}{tors}
+\DeclareMathOperator{\Spec}{Spec}
+\newcommand{\ms}{\texttt{msolve}}
+\newcommand{\mactwo}{\textsc{Macaulay2}}
+\newcommand{\script}{\texttt{verify.py}}
+\begin{document}
+\thispagestyle{plain}
+\noindent{\sffamily\small\bfseries\color{accent} WORKING MANUSCRIPT\hfill DECEMBER 2026}\par
+\vspace{4pt}\hrule height .5pt
+\vspace{16pt}
+\noindent{\sffamily\bfseries\fontsize{22}{26}\selectfont\color{ink}Computing syzygies by orbits of weights\par}
+\vspace{5pt}
+\noindent{\sffamily\Large\color{accent}Schreyer frames, integral Betti numbers and Cox gradings\par}
+\vspace{15pt}
+\noindent\textbf{Abstract.}
+A term order can destroy every visible symmetry of a presentation.
+An alternating sum of the ranks of its Schreyer frame nevertheless bounds
+an invariant of each orbit of weights. Intersecting these bounds sometimes
+determines the homology outright. Otherwise a single scalar block in any
+one weight determines the answer for that orbit and homological index.
+We use this observation to compute the first three steps of the minimal
+Betti table of the Pl\"ucker algebra of $\Gr(3,7)$ over every field.
+Of 4,549 potential blocks, eleven require linear algebra.
+Their integral Smith forms give the entire characteristic dependence
+in this range. We also recover gradings and signed permutations from
+equations alone. Applied to the small diagonal in $(\PP^3)^3$, the
+resulting procedure determines all the Cox-graded Betti numbers without
+lifting any syzygies. We describe which certificates extend to actual
+maps, quotient rings and direct images on GIT quotients.
+
+\section{The computation}\label{sec:intro}
+Let $S_\Z=\Z[p_I: I\subset\{1,\dots,7\},\ |I|=3]$ with its standard grading,
+and let $R_\Z$ be its quotient by the Pl\"ucker ideal. Put
+$T_i=\Tor_i^{S_\Z}(R_\Z,\Z)$, with $p_I$ acting by zero on $\Z$.
+Write $\beta_{i,d}$ for the graded Betti numbers of the coordinate
+\emph{ring} after base change to a field $\kk$. Degrees $d$ are internal
+degrees, without a homological shift.
+
+\begin{theorem}[Computer-assisted calculation]\label{thm:main}
+In homological degrees $0$ through $3$, the nonzero integral groups
+are as follows.
+\[
+\begin{array}{ccl}
+\toprule
+i&d&T_{i,d}\\
+\midrule
+0&0&\Z\\
+1&2&\Z^{140}\\
+2&3&\Z^{1246}\\
+2&4&(\Z/2)^{28}\\
+3&4&\Z^{4529}\\
+3&5&\Z^{3332}\oplus(\Z/3)^{567}\oplus(\Z/6)^{140}\\
+\bottomrule
+\end{array}
+\]
+If $\eps_q$ is $1$ in characteristic $q$ and $0$ otherwise, the entries
+that vary with the field are
+\[
+ \beta_{2,4}=28\eps_2,\qquad
+ \beta_{3,4}=4529+28\eps_2,\qquad
+ \beta_{3,5}=3332+140\eps_2+707\eps_3 .
+\]
+All remaining entries through level three equal the displayed free ranks,
+with omitted ranks understood to be zero.
+\end{theorem}
+
+The jump at $(2,4)$ is invisible in the Hilbert series. The same $28$
+classes occur one step later in the same degree, with the opposite sign
+in the numerator. There is another difficulty. Even the sizes of the
+matrices we would like to identify by symmetry can differ from one
+weight to the next. The example in Section~\ref{sec:blocks} has $630$
+weights in a single orbit. In $399$ of them the relevant target is zero,
+whereas in $35$ it has dimension two. The zero targets settle the question
+for all $630$.
+
+We use Schreyer frames and lifting in the sense of
+Er\"ocal, Motsak, Schreyer and Steenpa\ss~\cite{emss}. Related uses of
+symmetry include propagating torus weights and computing characters on
+resolutions \cite{galetto,characters}, and computing multigraded Koszul
+ranks in Veronese problems \cite{begy}. Our starting data are just the
+shifts of a possibly very redundant resolution. The essential distinction
+is between an isomorphism of the objects being resolved and a permutation
+of the chosen bases of that resolution.
+
+Sections~\ref{sec:intervals} and~\ref{sec:frame} give the reduction.
+Section~\ref{sec:discovery} derives symmetries from a presentation.
+Sections~\ref{sec:blocks} and~\ref{sec:diagonal} give reproducible
+integral calculations. Sections~\ref{sec:maps} and~\ref{sec:git}
+address the extra data required by syzygy matrices and geometry.
+Section~\ref{sec:implementation} separates the compiled implementation from the
+general detection procedure.
+
+\section{What the frame determines}\label{sec:intervals}
+
+Let $S=\kk[x_1,\ldots,x_N]$ be graded by a finitely generated abelian
+group $A$. Assume there is a homomorphism $h:A\to\Z$ positive on
+the variable degrees. Let $\mm=(x_1,\ldots,x_N)$ and $M$ be a finite
+graded $S$-module. A symmetry for our purpose consists of a
+$\kk$-algebra automorphism $\sigma$ preserving $\mm$, an automorphism
+$\gamma$ of $A$, and an additive bijection $u:M\to M$ satisfying
+\[
+ \sigma(S_w)=S_{\gamma w},\qquad
+ u(sm)=\sigma(s)u(m),\qquad u(M_w)=M_{\gamma w}.
+\]
+We use a finite group of weight permutations generated by such $\gamma$.
+The individual lifts may generate a larger group.
+By functoriality under change of coordinates, twisting a resolution by
+$\sigma$ and relabelling by $\gamma$ computes the same Tor groups, with
+the weights relabelled. In particular
+$b_i(w)=\dim_\kk\Tor_i^S(M,\kk)_w$ is constant on each orbit $\orb$.
+The argument uses no division by a group order.
+
+Fix \emph{any} graded free resolution $F_\bullet$ of $M$, with
+differentials $d_i:F_i\to F_{i-1}$. Set
+\[
+ C_i=F_i/\mm F_i,\quad f_i(w)=\dim_\kk(C_i)_w,\quad
+ r_i(w)=\rk(\overline d_i)_w,\quad r_0=0 .
+\]
+Thus $f_i$ counts the basis elements of shift $w$ in $F_i$.
+Define the alternating prefix sums
+\[
+ A_{-1}=B_{-1}=0,\qquad A_i(w)=f_i(w)-A_{i-1}(w),\qquad
+ B_i(\orb)=b_i(w)-B_{i-1}(\orb).
+\]
+In particular $B_i$ may be negative.
+
+\begin{theorem}[Orbit intervals]\label{thm:interval}
+For $i\le L$, form the interval of integers
+\begin{equation}\label{eq:interval}
+ J_i(\orb)=
+ \left[
+ \max_{w\in\orb}\big\{A_i(w)-\min(f_i(w),f_{i+1}(w))\big\},
+ \ \min_{w\in\orb} A_i(w)
+ \right].
+\end{equation}
+Then $B_i(\orb)\in J_i(\orb)$. If the endpoints coincide, no rank
+calculation is needed. Otherwise, for \emph{any} $v\in\orb$,
+\begin{equation}\label{eq:rank}
+ B_i(\orb)=A_i(v)-r_{i+1}(v),\qquad
+ b_i(w)=B_i(\orb)+B_{i-1}(\orb).
+\end{equation}
+The data required for the last index $L$ include $F_{L+1}$.
+\end{theorem}
+
+\begin{proof}
+Cycles and boundaries in the scalar complex give
+$f_i=b_i+r_i+r_{i+1}$. Alternating from index zero cancels all
+intermediate ranks, giving $A_i(w)=B_i(\orb)+r_{i+1}(w)$.
+Bound the remaining rank by the two dimensions of its matrix and
+intersect over $\orb$.
+\end{proof}
+
+An orbit meeting the support of the frame may contain a weight absent
+from the entire prefix. At that weight every $b_i$ in the prefix is
+zero, so the orbit can be discarded. Even a single missing term
+$f_i(w)=0$ forces $b_i=0$ on the orbit at that index. Empty
+intersections indicate inconsistent data. If the resolution ends at $L$,
+set $f_{L+1}=0$.
+
+\begin{proposition}[Sharpness for vector spaces]\label{prop:sharp}
+Fix the dimensions $f_0,\ldots,f_{L+1}$ on an orbit. The conditions
+$B_i\in J_i$ and $B_i+B_{i-1}\geq 0$ for $0\leq i\leq L$
+characterize the integral sequences realized by complexes of graded
+vector spaces with orbit-constant homology dimensions through $L$.
+\end{proposition}
+\begin{proof}
+For each weight put $r_{i+1}=A_i-B_i$. These are nonnegative and
+$r_{L+1}\le f_{L+1}$. In degree $i\le L$, reserve $r_i$ dimensions
+for a complement of the cycles and $r_{i+1}$ for boundaries. The
+remaining $B_i+B_{i-1}$ dimensions carry homology. Join each complement
+isomorphically to the boundaries in the preceding degree. At the top
+take an $r_{L+1}$-dimensional complement and send the rest to zero.
+This constructs all the required differentials.
+\end{proof}
+
+Exactness over $S$, multiplicative structures and geometry can give
+further constraints. Proposition~\ref{prop:sharp} isolates the information
+already present before imposing any of them. For example, knowing $B_{i-1}$
+allows one to replace the lower endpoint in~\eqref{eq:interval} by its
+maximum with $-B_{i-1}$.
+
+For a coarsening $\pi:A\to K$ the output rule is
+\begin{equation}\label{eq:coarse}
+ \beta_{i,a}=\sum_{\orb}|\orb\cap\pi^{-1}(a)|\,
+              \big(B_i(\orb)+B_{i-1}(\orb)\big).
+\end{equation}
+When symmetries exchange divisor classes, a single orbit can contribute
+to several classes. Multiplying by the full orbit size is justified
+only when $\pi$ is constant on that orbit.
+
+\subsection{Integral blocks and exceptional primes}\label{sec:smith}
+Suppose now that we have a graded free resolution over $\Z[x]$ which
+remains a resolution over every field, and the weight isomorphisms
+exist over $\Z$. Use $C_\bullet$ for the complex obtained by setting the
+variables equal to zero, and $T_i=H_i(C_\bullet)$. All dimensions of
+terms in~\eqref{eq:interval} are now free ranks.
+
+\begin{corollary}\label{cor:smith}
+A point interval at $(i,\orb)$ forces $T_i(w)$ to be torsion free
+for every $w\in\orb$. Otherwise compute the nonzero Smith entries of
+$(\overline d_{i+1})_v$ at one representative. The entries $s>1$
+give precisely the cyclic torsion summands $\Z/s$ of $T_i(w)$ on the
+whole orbit. If $\delta_i(\orb,p)$ counts the entries divisible by $p$,
+with $\delta_{-1}=0$, then
+\[
+ b_i(w;\F_p)-b_i(w;\Q)=\delta_i(\orb,p)+\delta_{i-1}(\orb,p).
+\]
+\end{corollary}
+\begin{proof}
+The quotient of $\coker\overline d_{i+1}$ by $T_i$ is the free group
+$\im\overline d_i$. Thus all torsion of this cokernel belongs to $T_i$.
+The rank loss modulo $p$ of the incoming map equals $\delta_i$.
+For a point interval~\eqref{eq:rank} fixes its rank in all characteristics,
+so there is no such loss. The formula follows by subtracting the two
+rank identities for homology, or by universal coefficients.
+\end{proof}
+
+One can therefore choose different representatives for adjacent
+differentials. A weight with few source columns may require expensive
+predecessors. A useful cost estimate includes the number of predecessors
+whose lifts have yet to be computed.
+
+\section{Frames and the cost of a rank}\label{sec:frame}
+
+\subsection{Constructing the shifts}
+Fix ordered monic Gr\"obner bases at each step. Write the leading
+module terms of the columns as $m_j e_{a_j}$ and break ties in the
+induced Schreyer order in favour of the larger index. At position $j$
+the monomials for the next level are the minimal generators of
+\begin{equation}\label{eq:colon}
+ (m_\ell:a_\ell=a_j,\ \ell<j):m_j
+   =\left(\frac{m_\ell}{\gcd(m_\ell,m_j)}:
+                    a_\ell=a_j,\ \ell<j\right).
+\end{equation}
+For each such generator $q$ attach a child with leading term $q e_j$
+and shift $\deg(q)+\deg(e_j)$. This is the Schreyer frame. Indeed, the
+largest image term of a syzygy has to cancel against an earlier column
+in the same component. Conversely reduction of $q$ times column $j$,
+starting with an earlier divisor, gives a syzygy with that leading term.
+All subsequent image terms are strictly smaller. This proves the
+assertion inductively and explains why lifting only selected columns
+suffices for a rank query \cite{emss}.
+
+With monic input over $\Z$, the same proof works provided the initial
+critical pairs have standard representations over $\Z$. Each new
+leading coefficient is one. Specializing the resulting identities keeps
+the leading terms and the standard representations. Thus the resolution
+remains exact after any change of field, including characteristics in
+which some tail terms disappear.
+
+\subsection{Counting an edge ideal}
+Suppose the initial ideal is generated by squarefree quadrics.
+Use an ordered list $E$ of edges on the variables. Within each sibling
+list, order by increasing degree and then decreasing degree reverse
+lexicographic order. By~\eqref{eq:colon} a list consists of $q$ single
+variables followed by edges disjoint from those variables. This
+description is closed under descent. Let $P(q,E)$ count the subtree
+including its root, using $z$ for one homological step and $t$ for
+one unit of internal degree. For $e_j\in E$ let $U_j$ consist of the
+other endpoints of earlier edges incident to $e_j$, and let $E'_j$
+be the ordered sublist of earlier edges disjoint from $e_j\cup U_j$.
+Then
+\begin{equation}\label{eq:edge}
+ P(q,E)=(1+zt)^q+\sum_{e_j\in E}zt^2 P(q+|U_j|,E'_j).
+\end{equation}
+Indeed, a path starting with a single variable can continue only with
+earlier single variables. Such paths correspond to subsets. Choosing an
+edge retains all $q$ singles and replaces incident predecessors by their
+other endpoints. Divisibility deletes exactly the remaining predecessors
+that meet these new singles. The surviving edge order is inherited.
+
+The edge choices form a matching. Formula~\eqref{eq:edge} counts whole
+families of paths without storing them. For a quotient by the given
+ideal the Hilbert series is $P(0,E)|_{z=-1}/(1-t)^N$.
+For fine weights, one can keep the actual set $U$ of singles, replace
+$(1+zt)^q$ by $\prod_{x\in U}(1+zX^{\deg x})$, and weight an edge by
+$zX^{\deg e_j}$. This identity allows a second use of symmetry.
+A relabelling preserving the ordered edge list, the single set and the
+weights up to a specified change of lattice transports the entire
+counting polynomial. Its proof is induction in~\eqref{eq:edge}.
+An unordered graph isomorphism alone need not preserve the predecessor
+lists in~\eqref{eq:colon}.
+
+\subsection{Computing a selected block}
+A scalar block consists of the constant terms of the columns of shift
+$v$ in $d_{i+1}$, restricted to rows of the same shift. To find them,
+lift $q e_j$ by cancelling its image as above, recursively requesting
+the earlier differentials used by the reductions. Cache a column the
+first time it is used. The coefficient of $e_a$ in a homogeneous
+column of weight $v$ lies in $S_{v-\deg(e_a)}$. Hence a predecessor of
+weight $u$ can be needed only if $v-u$ belongs to the semigroup of
+variable weights. The same condition holds along a path of predecessors
+by addition. One must keep polynomial terms that can participate in
+later cancellations even when the final output is scalar.
+
+In the Pl\"ucker grading each variable has weight
+$\chi_I=\sum_{j\in I}e_j$ for a $k$-subset $I$ of $[n]$. At a gap of
+$d$ ordinary degrees the test is particularly simple.
+\begin{lemma}\label{lem:hypersimplex}
+An integer vector $a$ is a sum of $d$ incidence vectors of $k$-subsets
+if and only if $\sum a_j=kd$ and $0\le a_j\le d$ for every $j$.
+\end{lemma}
+\begin{proof}
+Necessity is immediate. For $d>0$ at least $k$ entries are positive and
+at most $k$ equal $d$. Subtract one from the $k$ largest entries.
+The new vector satisfies the conditions for $d-1$. The zero vector
+starts the induction.
+\end{proof}
+In other gradings, linear inequalities on the weight cone and lattice
+congruences give safe rejection tests. Membership in the cone and group
+need not imply semigroup membership. False positives in this filter only
+increase the cost of lifting.
+
+\section{Finding symmetries from equations}\label{sec:discovery}
+
+The weight lattice and the group can both be inferred. We restrict the
+search to transformations monomial in the given coordinates. This
+choice makes a finite, verifiable computation possible even when the
+full automorphism group is positive dimensional.
+
+\subsection{The universal diagonal grading}
+Present $M=F/N'$ with $F=\bigoplus_{j=1}^s S e_j$ and compute a reduced
+module Gr\"obner basis $G$ of $N'$. Encode a term $x^a e_j$ by
+$\nu(x^a e_j)=(a,\epsilon_j)\in\Z^{N+s}$. For an ideal suppress the
+common row coordinate. Put
+\[
+ L_G=\left\langle \nu(t)-\nu(t'):\,
+            t,t'\in\operatorname{supp}(g),\ g\in G\right\rangle_\Z,
+ \qquad U=\Z^{N+s}/L_G .
+\]
+\begin{proposition}\label{prop:grading}
+An assignment of degrees to the variables and row generators makes
+$N'$ homogeneous precisely when it factors through $U$. In particular
+$L_G$ is independent of term order. A permutation and rescaling of
+variables and row generators preserving $N'$ preserves $L_G$ under its
+permutation part.
+\end{proposition}
+\begin{proof}
+Every grading factoring through $U$ makes the generators homogeneous.
+Conversely, decompose $g\in G$ into homogeneous components. A nonzero
+component missing its leading term would belong to $N'$ and consist
+entirely of reduced terms. This contradicts the defining property of
+the initial module. Thus each difference has degree zero. Applying
+the universal property in both directions proves independence, and
+pulling the universal degrees back by a monomial symmetry and its
+inverse proves the last assertion.
+\end{proof}
+
+The use of a reduced basis matters. An arbitrary change of generators
+can mix different homogeneous components and hide the grading.
+For a module over a quotient, include the homogeneous constraints from
+the ring relations as well. When maps of presentations are part of
+the input one can include the shifts of the source generators and the
+degree equations of each map.
+
+For torsion-free computations choose a rational matrix $D$ whose rows
+form a basis of $L_G^\perp$ and form the orthogonal projector
+\begin{equation}\label{eq:proj}
+             P=D^{\mathsf T}(DD^{\mathsf T})^{-1}D .
+\end{equation}
+The columns of a common integral multiple of $P$ are weights with
+kernel $L_G^{\mathrm{sat}}$. The image is isomorphic to $U/\tors U$.
+This computation takes place over $\Q$ even for input in characteristic
+two. Reducing $D$ modulo the input characteristic can create spurious
+relations or make the inverse undefined. For torsion in a requested
+class grading, retain $U$ in Smith coordinates, or pair the projected
+weights with the original degrees and check the action on this joint
+grading. Projection alone can lose the information needed in
+\eqref{eq:coarse}.
+
+\subsection{A graph for candidates}
+Every permutation preserving $L_G$ commutes with $P$. Colour the complete
+graph on the coordinates by $P_{ij}$, including loops, and distinguish
+variables from module rows. This is the same linear algebra underlying
+projection methods for permutation equivalence of codes \cite{bot}.
+For a space of quadrics $W$ we refine the colour of $(i,j)$ by two
+bits. Does the coefficient of $x_i x_j$ occur anywhere in $W$?
+Does the monomial itself belong to $W$? Both are intrinsic to $W$.
+The leading terms of a particular basis would give unsafe colours.
+For higher degrees one may add vertices for monomials, joined to their
+variables with multiplicities, and use analogous tests in homogeneous
+components.
+
+Graph automorphisms give candidates. One must still test the equations.
+For example, rational projection cannot detect the difference between a
+lattice and its saturation. With many candidates, it is safe to stop the
+search at any point and use the subgroup generated by the certified ones.
+A failed generator says little about the liftability of its products.
+
+\subsection{Solving for diagonal factors}
+Let $g$ be a candidate permutation and $W'=gW$. Initially take $W$
+to be a finite-dimensional homogeneous piece of the relations. Choose
+a set $B$ of term coordinates for which restriction $W\to\kk^B$ is an
+isomorphism. If restriction of $W'$ fails to be an isomorphism, no
+invertible diagonal matrix takes $W'$ to $W$. Otherwise use the same
+pivot chart on both, writing the two row bases as $[I\mid R]$ and
+$[I\mid R']$.
+
+\begin{proposition}[Lifting a permutation]\label{prop:chart}
+A diagonal change $x_i\mapsto\alpha_i x_i$, $e_j\mapsto\eta_j e_j$
+takes $W'$ to $W$ if and only if $R,R'$ have identical support and,
+at every nonzero entry,
+\begin{equation}\label{eq:sign}
+ \lambda_t/\lambda_b=R_{bt}/R'_{bt},
+ \qquad b\in B,\quad t\notin B,\quad
+ \lambda_{x^a e_j}=\alpha^a\eta_j .
+\end{equation}
+\end{proposition}
+\begin{proof}
+Multiplying the columns of $[I\mid R']$ by the $\lambda_t$ and
+normalizing each pivot row by $\lambda_b^{-1}$ gives the unique matrix
+in the required chart. Comparing its entries gives the assertion.
+\end{proof}
+
+For a homogeneous ideal generated by quadrics it suffices to use $W=I_2$.
+For generators in several degrees choose a positive grading preserved
+by the candidates, for example by summing translates of a positive
+heft. Impose~\eqref{eq:sign} simultaneously on the homogeneous pieces
+in all generating degrees, including the multiples of lower-degree
+relations. Equality on these pieces gives equality of the generated
+modules. Alternatively one can check a proposed lift and its inverse
+by reducing the transformed generators.
+
+For sign changes over $\Z$ or in odd characteristic all ratios must be
+$\pm1$. Encoding a negative sign by one gives a linear system over
+$\F_2$. In characteristic two the sign group is trivial. Over $\Z$
+we also require a unimodular pivot chart, and compare the entries
+integrally. More general diagonal lifts over $\F_p$ reduce, after
+choosing a generator of $\F_p^\times$ and taking discrete logarithms,
+to congruences modulo $p-1$. Smith reduction applies to these
+congruences. Computing many discrete logarithms can itself be
+expensive. A search confined to signs still gives a valid subgroup.
+
+The projected permutations admitting lifts form a group. We need
+only verify new generators outside the subgroup already found. Choices
+of signs for generators need not satisfy the abstract relations of
+the permutation group. Composing the chosen lifts gives the
+isomorphism along any required path. This suffices for dimensions and
+integral invariant factors. It would be insufficient to specify a
+representation of the projected group on a fixed vector space.
+
+\subsection{Recovering the seven labels}\label{sec:labels}
+For $\Gr(3,7)$ the equation differences have rational rank $28$.
+The seven rows of the triple incidence matrix $D$ annihilate them,
+and $DD^{\mathsf T}=10I+5\mathbf{1}\mathbf{1}^{\mathsf T}$.
+Thus~\eqref{eq:proj} computed from the equations has entries
+\[
+                  P_{IJ}=\frac{|I\cap J|-1}{10}.
+\]
+This identifies the graph joining triples meeting in two elements.
+Its maximal cliques are the triples through a fixed pair (size five)
+and the triples in a fixed four-set (size four). Indeed two adjacent
+triples have one common pair, and any common neighbour either contains
+that pair or lies in their union. A neighbour of each exclusive type
+cannot occur in the same clique. The larger cliques therefore recover
+the pairs. Two of these cliques meet precisely when the pairs share a
+point. The analogous largest cliques on pairs recover the seven points.
+Each triple is determined by its pairs. This bounds the group by
+$\Sym_7$, and permutations of the seven points attain the bound.
+
+In the calculation below neither $D$ nor the points are given to the
+search. All $5,040$ permutations pass, by closure of the signed lifts.
+A separate run permutes the input variables before taking the quadratic
+row basis and recovers the same group. This last check concerns
+recognition. A changed term order can require higher-degree Gr\"obner
+basis elements for the subsequent frame.
+
+\subsection{An algorithm for a Betti prefix}
+The following procedure takes a homogeneous presentation, a requested
+grading and a limit $L$. The group is an intermediate result of the
+computation. In the integral case use the monic hypotheses of
+Section~\ref{sec:frame}.
+\begin{enumerate}[label=\textup{\arabic*.}]
+\item Reduce the relations. Form the lattice of term differences
+and the projector. Choose a refinement carrying the requested degrees.
+\item Find permutations preserving the colours and certify lifts.
+Keep generators of the subgroup acting on the refined degrees.
+The identity subgroup is sufficient for correctness.
+\item Construct frame shifts through $L+1$. Index the generators by
+level and weight. Partition the support into orbits, testing whether
+each orbit also meets the complement of the support.
+\item For each orbit compute $J_0,\ldots,J_L$. For each nonpoint
+interval choose one representative and request the columns of its
+incoming scalar block. Lift the dependencies of the selected columns
+once. Use field ranks or integral Smith factors as appropriate.
+\item Recover the alternating sums by~\eqref{eq:rank}, add consecutive
+sums and project by~\eqref{eq:coarse}.
+\end{enumerate}
+The number of rank requests is bounded by the number of nonpoint
+intervals. This count omits the cost of finding the group, forming
+the frame and lifting the dependencies. The three costs can dominate
+on different inputs.
+
+\section{Eleven blocks for the Pl\"ucker algebra}\label{sec:blocks}
+
+\subsection{Input, order and integrality}
+Index the variables by increasing colexicographic order of triples,
+so $123,124,134,234,125,\ldots$ start the list, with the first variable
+largest. Use degree reverse lexicographic order. For each increasing
+pair $A$ and increasing four-set $B=(b_0,\ldots,b_3)$ take the equation
+\[
+ \sum_{j=0}^3(-1)^j p_{A,b_j}\,p_{B\setminus\{b_j\}}=0,
+\]
+where unsorted indices are alternating and repetitions vanish. These
+are the ordinary Pl\"ucker relations for the maximal minors of a generic
+$3$ by $7$ matrix, with the standard monomial interpretation
+of~\cite{bc}. The following calculation checks the basis directly.
+
+Column order on quadratic monomials is decreasing term order.
+Integral row operations on the coefficient matrix give $140$ pivots,
+all units, with squarefree leading terms. Every noncoprime pair of
+distinct leading terms has lcm of degree three. Group all variable
+multiples of the rows by their leading cubic and reduce the difference
+with the first member of each group. Every difference has zero
+remainder over $\Z$. These comparisons suffice since pair differences
+in a group factor through its first row. The remaining critical pairs
+have coprime leading monomials. This proves the base change hypothesis
+of Corollary~\ref{cor:smith} by the monic construction of
+Section~\ref{sec:frame}. Signed symmetries also hold integrally,
+either by permuting columns of the generic matrix or by
+Proposition~\ref{prop:chart}.
+
+Formula~\eqref{eq:edge} gives a frame of length $22$ with $216,792,386$
+generators including the initial copy of the ring. Its Hilbert series is
+\[
+ H_R(t)=
+ \frac{1+22t+113t^2+190t^3+113t^4+22t^5+t^6}{(1-t)^{13}} .
+\]
+In particular $\dim\Gr(3,7)=12$ and its
+degree is $462$. The following are the ranks by shift in the part of
+the frame needed here. In the third column $t^d$ records a generator
+of degree $d$.
+\begin{center}
+\begin{tabular}{rrl}
+\toprule
+$i$&$\rk F_i$&$\sum_w f_i(w)t^{h(w)}$\\
+\midrule
+0&1&$1$\\
+1&140&$140t^2$\\
+2&2,718&$1246t^3+1472t^4$\\
+3&26,389&$6001t^4+17623t^5+2765t^6$\\
+4&163,121&$19625t^5+105267t^6+36995t^7+1234t^8$\\
+\bottomrule
+\end{tabular}
+\end{center}
+Here $h(w)=\sum_j w_j/3$ on the lattice generated by the $\chi_I$.
+
+\subsection{One orbit computed by inspection}
+Write a weight orbit as the decreasing string of its seven coordinate
+multiplicities. In degree four consider $3322110$. The actual
+distribution in the frame is
+\[
+\begin{array}{rrrrc}
+\toprule
+\#\text{ weights}&f_2&f_3&A_2&\text{interval for } B_2\\
+\midrule
+399&0&1&0&[0,0]\\
+196&1&2&1&[0,1]\\
+35&2&3&2&[0,2]\\
+\bottomrule
+\end{array}
+\]
+All $630=7!/(2!^3)$ weights have $B_2=0$. Consequently the ranks of
+the incoming scalar blocks are respectively $0,1,2$. In particular the
+ranks themselves vary. Here $f_4=0$ and $f_3-f_2=1$ throughout,
+so the orbit contributes $630$ to $\beta_{3,4}$ over every field.
+
+\subsection{The remaining rank computations}
+There are $17,708$ distinct positive weights in the first four levels,
+meeting $137$ orbits. Count a possible block whenever both $f_i(w)$
+and $f_{i+1}(w)$ are positive. For each nonpoint interval select a
+weight with the fewest source columns, breaking ties lexicographically
+in the scaled projector coordinates. This gives the following counts.
+\begin{center}
+\begin{tabular}{crrr}
+\toprule
+$(i,d)$&Possible blocks&Blocks used&Source columns used\\
+\midrule
+$(2,4)$&684&2&46\\
+$(3,5)$&2,658&7&141\\
+$(3,6)$&1,207&2&155\\
+\midrule
+Total&4,549&11&342\\
+\bottomrule
+\end{tabular}
+\end{center}
+The $342$ columns require $4,740$ distinct column evaluations over
+$\Z$, including recursive calls and the first differential.
+The size of a block below is target by source. The last column lists
+only Smith factors greater than one, with exponents indicating
+multiplicity. The weight labels come from applying $D$ to the
+projected degrees, using $DP=D$.
+\begin{center}
+\small
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{ccrrcrrl}
+\toprule
+$(i,d)$&Weight&$|\orb|$&Size&$J_i$&$\rk_\Q$&$B_i(\Q)$&Nonunits\\
+\midrule
+$(2,4)$&2222220&7&$1\times10$&$[0,1]$&1&0&$2$\\
+       &2222211&21&$2\times36$&$[0,2]$&2&0&$2$\\
+\midrule
+$(3,5)$&4322211&420&$1\times3$&$[0,1]$&0&1&\\
+       &4222221&42&$13\times13$&$[0,13]$&7&6&\\
+       &3333111&35&$3\times5$&$[0,3]$&2&1&\\
+       &3332220&140&$4\times2$&$[2,4]$&2&2&$3$\\
+       &3332211&210&$6\times9$&$[0,6]$&3&3&$3$\\
+       &3322221&105&$21\times27$&$[0,21]$&12&9&$3^2,6$\\
+       &3222222&7&$72\times82$&$[0,72]$&46&26&$3,6^5$\\
+\midrule
+$(3,6)$&3333330&7&$4\times35$&$[0,4]$&4&0&\\
+       &3333321&42&$5\times120$&$[0,1]$&5&0&\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{proof}[Completion of the proof of Theorem~\ref{thm:main}]
+In internal degrees zero, two and three there are no adjacent shifts
+to cancel. In internal degree four the two remaining blocks
+have full row rank over $\Q$. The point intervals give no surviving
+generators at level two, so the rank at level three is
+$6001-1472=4529$. In degree five the point intervals contribute $588$
+and the seven displayed orbits contribute
+\[
+ 420+42\cdot6+35+140\cdot2+210\cdot3+105\cdot9+7\cdot26=2744 .
+\]
+The contributions in degree six vanish. The first two blocks give
+$7+21=28$ factors of two. In degree five there are
+$140+210+2\cdot105+7=567$ factors of three and $105+5\cdot7=140$
+factors of six. Apply Corollary~\ref{cor:smith}. The complete finite
+enumeration, including the point intervals, is given in \script{}
+as described in Section~\ref{sec:repeat}.
+\end{proof}
+
+One can check the first jump directly. At the selected representative
+of $2222220$ the entire incoming scalar matrix is
+\[
+             \begin{pmatrix}2&-2&2&0&0&2&-2&0&0&-2\end{pmatrix}.
+\]
+For $2222211$ the nonzero columns, up to sign and repetition, are
+$(0,2),(2,0),(2,-2),(1,-1)$. Their span is the index-two sublattice
+of $\Z^2$ on which the coordinate sum is even. Both cokernels are
+therefore $\Z/2$, explaining the two multiplicities $7$ and $21$.
+
+The orbit $3222222$ illustrates the benefit of working over the
+integers. Its $72$ by $82$ block has rank $46$ over $\Q$, $41$ in
+characteristic two and $40$ in characteristic three. Each of the five
+factors of six accounts for a rank loss in both exceptional
+characteristics.
+
+\section{Small diagonals in products of projective spaces}\label{sec:diagonal}
+
+For $X=(\PP^{m-1})^r$ let $S=\kk[x_{ia}]$ be its Cox ring, with
+$\deg x_{ia}=e_i$ in $\Z^r$. Consider the ideal
+\[
+ I=(x_{ia}x_{jb}-x_{ib}x_{ja}: i<j,\ a<b).
+\]
+On the Cox open set every row is nonzero. The equations say that the
+rows represent the same point, so their quotient cuts out the small
+diagonal $\Delta$. Scheme-theoretically, on a chart where a common
+entry in each row is nonzero the normalized row coordinates coincide.
+The ideal is also the kernel of $x_{ia}\mapsto u_i v_a$. Indeed two
+monomials with the same row and column sums are identified by
+successive exchanges of column indices using the minors. Thus $I$ is
+prime and saturated for the irrelevant ideal. This one affine ring
+has both a Segre interpretation in the ordinary grading and a diagonal
+interpretation in the row grading.
+
+The grading inferred from the differences of monomials is
+\[
+ x_{ia}\longmapsto(e_i,e'_a)\in
+ \{(\alpha,\beta)\in\Z^r\oplus\Z^m:\ |\alpha|=|\beta|\}.
+\]
+To see universality, the rectangle relations express each variable
+degree as the sum of a first-column degree and a first-row degree
+minus the upper-left degree. This leaves $r+m-1$ independent
+parameters. Orthogonal projection onto the space of matrices with
+entries of the form $s_i+t_a$ gives
+\[
+ P_{ia,jb}=\frac{\1{i=j}}m+\frac{\1{a=b}}r-\frac1{rm}.
+\]
+Equivalently one takes row means plus column means minus the grand
+mean. Thus the search recovers row and column permutations, and
+also transposition when $r=m$. The degree-two chart test certifies
+them over $\Z$.
+
+\subsection{A complete table from shifts}
+For $(r,m)=(3,4)$, with the variables ordered row by row, the search
+finds $144$ permutations and the ranks of the frame are
+\[
+             1,\ 18,\ 62,\ 99,\ 85,\ 38,\ 7,\ 0.
+\]
+The $186$ positive weights meet $17$ orbits. Among $58$ potential
+blocks, $10$ occur at $(2,4)$, $24$ at $(3,5)$, $20$ at $(4,6)$
+and $4$ at $(5,7)$. Every
+interval is a point or is resolved by a missing weight. No differential
+beyond the input is needed, in any characteristic. Applying
+\eqref{eq:coarse} to the row sums gives the following full list up to
+permutations. The middle column gives multiplicities \emph{per class}.
+\begin{center}
+\begin{tabular}{clrl}
+\toprule
+$i$&Class and multiplicity&Total&By ordinary degree\\
+\midrule
+0&$(0,0,0)\mapsto1$&1&$1$\\
+1&$(1,1,0)\mapsto6$&18&$18t^2$\\
+2&$(2,1,0)\mapsto4,\ (1,1,1)\mapsto28$&52&$52t^3$\\
+3&$(3,1,0)\mapsto1,\ (2,2,0)\mapsto1,\ (2,1,1)\mapsto17$&60&$60t^4$\\
+4&$(3,1,1)\mapsto4,\ (2,2,1)\mapsto4,\ (2,2,2)\mapsto10$&34&$24t^5+10t^6$\\
+5&$(3,2,2)\mapsto4$&12&$12t^7$\\
+6&$(3,3,2)\mapsto1$&3&$3t^8$\\
+\bottomrule
+\end{tabular}
+\end{center}
+For example, the $52$ generators in level two split as six classes
+of dimension four and one of dimension $28$. A separate computation
+with the native \mactwo{} resolution of the minors over $\F_3$ gives
+the same multiplicities. The full symmetry of the columns is useful
+even though it acts trivially on $\Cl(X)$.
+
+\subsection{A symmetry that does not descend}
+For $(r,m)=(5,5)$ the group on coordinates has order
+$2(5!)^2=28,800$. The first five frame ranks are
+$1,100,1250,7973,32377$. Through level three, $2,474$ possible
+blocks require just three Smith calculations, of sizes $2\times17$,
+$4\times25$ and $28\times84$. The last is at weight
+$((1,1,1,1,1),(1,1,1,1,1))$. It has $27$ unit factors and one
+factor of three. The ordinary Betti polynomials through this level are
+\[
+       1,\qquad 100t^2,\qquad 800t^3,\qquad 3075t^4+\eps_3 t^5 .
+\]
+
+There is an independent explanation of the last factor. In the
+displayed weight the Koszul complex of the Segre ring on the $x_{ia}$
+has a basis in homological degree $j$ indexed by $j$ squares in
+distinct rows and columns. The remaining monomial in the $u_i,v_a$
+is uniquely specified. The differential deletes a square with the
+usual orientation sign. This is the augmented integral chain complex
+of the $5$ by $5$ chessboard complex, shifted by one. Its reduced
+second homology is $\Z/3$, in agreement with the result of
+Shareshian and Wachs \cite{sw}.
+
+Transpose preserves the equations and exchanges the two fine
+marginals. It sends a single row class to several different row
+classes depending on the column. It also sends the locus with all
+rows nonzero to the locus with all columns nonzero. For example, a
+matrix supported on one column with every entry there nonzero is
+semistable for the product polarization, while its transpose is
+unstable. Transposition can be used in the fine Tor calculation
+followed by~\eqref{eq:coarse}. Using it as an automorphism of this
+Cox quotient would be incorrect.
+
+\section{From numbers to syzygy matrices}\label{sec:maps}
+
+The interval method gains much of its speed by discarding bases.
+To return maps one must keep track of more structure. We describe
+three settings in which an automatic procedure can reuse work.
+
+\subsection{Transporting generators of a kernel}
+Let $d:E\to F$ be a homogeneous matrix and $K=\ker d$. Suppose there
+are semilinear bijections $u_E,u_F$ with the same coordinate
+automorphism and compatible grading change, satisfying
+$u_F d=d u_E$. Then $u_E$ maps $K_w$ onto $K_{\gamma w}$ and induces
+an isomorphism of
+\begin{equation}\label{eq:kernel}
+      K_w/(\mm K)_w,\qquad
+      (\mm K)_w=\sum_j x_j K_{w-\deg x_j}
+\end{equation}
+with its translate. In particular one can find lifts of a basis of this
+quotient at one weight, choose one transporter to each weight in its
+orbit, and apply the transporter to the lifts. If all generator
+weights have been covered, the union minimally generates $K$ by graded
+Nakayama. A bound on these weights can come from the frame or from the
+preceding Betti computation in a minimal resolution.
+
+There is no reason to take every translate under the stabilizer. Doing
+so can introduce redundant columns. For the next step record how the
+chosen generators transform. Express each transformed column in the
+new generators and verify the commuting square. When the free cover
+is minimal the resulting lift is invertible modulo $\mm$ and hence is
+a graded semilinear isomorphism by Nakayama and equality of the free
+ranks. Different choices may differ by syzygies. A simultaneous
+equivariant splitting of~\eqref{eq:kernel} need not exist in modular
+characteristic. Iterating individual lifts avoids requiring such a
+splitting.
+
+\subsection{Reusing a frame or a lifted column}
+A coordinate permutation transports a computation to the transported
+term order. A fixed order imposes additional conditions. For a
+frame one needs the leading monomials, components and predecessor
+relations in~\eqref{eq:colon} to correspond, or a separate proof of
+equality of the relevant colon ideals. For a prescribed normal form
+one must also respect the reducer choices. The example $3322110$
+already rules out transporting all frame columns by the group on
+weights. One alternative is to cache the ordered colon subproblems of
+Section~\ref{sec:frame} up to isomorphism, using a smaller symmetry
+group at each node. Another is to transport generators of the kernel
+and recompute their leading terms in the desired order.
+
+\subsection{Resolutions over a quotient}
+Let $B=S/J$ and $\widetilde d:\widetilde E\to\widetilde F$ lift a
+matrix over $B$ to free modules over $S$. Its kernel over $B$ is
+\[
+ \frac{\{u\in\widetilde E:\widetilde d u\in J\widetilde F\}}
+      {J\widetilde E}.
+\]
+Compute the numerator by projecting the kernel of
+$[\,\widetilde d\ \ Q\,]$ to the first summand, where the columns
+of $Q$ generate $J\widetilde F$. A certified symmetry must preserve
+$J$ and the commuting square modulo $J$. The formula follows by
+choosing a lift of an element and writing its image in the columns
+of $Q$. It permits repeated kernel computations and the use of
+\eqref{eq:kernel} over $B$.
+
+Theorem~\ref{thm:interval} applies to a graded free $B$-resolution
+when $B/\mm B=\kk$. A resolution over $S$ computes different Tor
+groups. For example the residue field over $\kk[x]/(x^2)$ has one
+generator in every homological degree, with multiplication by $x$
+at every step. Over $\kk[x]$ it has a resolution of length one.
+The distinction persists when $J$ is the defining ideal of a Cox ring.
+
+\section{Cox gradings and direct images}\label{sec:git}
+
+\subsection{Which group acts on the problem?}
+Consider a split Cox presentation $R_X=S_X/J_X$ graded by
+$K_X=\Cl(X)$, with irrelevant ideal $\mathfrak b_X$ and characteristic
+space
+\[
+ \widehat X=\Spec R_X\setminus V(\mathfrak b_X),\qquad
+ X=\widehat X/\!/H_X,\qquad H_X=\operatorname{Spec}\kk[K_X].
+\]
+For a Mori dream space in the usual projective, $\Q$-factorial setting,
+finite generation gives access to the variation of the quotient by
+changing a character \cite{hk,adhl}. We take a specified quotient
+presentation as input. The algebraic calculations work over a prime
+field without assuming that all geometric properties of a
+characteristic-zero model survive reduction.
+
+There are three groups of interest. First, a fine weight symmetry of
+the affine equations can contribute to~\eqref{eq:coarse}. Second, a
+coordinate change descending to the quotient must normalize the
+characteristic quasitorus and preserve the appropriate open set.
+For a monomial candidate with permutation matrix $P_g$ and degree
+map $Q_X$ this can be checked by finding $\tau_X\in\operatorname{Aut}(K_X)$
+with
+\[
+ Q_XP_g=\tau_X Q_X,\qquad
+ gJ_X=J_X,\qquad g\sqrt{\mathfrak b_X}=\sqrt{\mathfrak b_X}
+ \quad\text{in the Cox ring for the last equality}.
+\]
+The degree equation is an equality in the actual class group.
+Use the chamber stabilizer for the same semistable locus and fix the
+character when a linearization must be preserved. These tests fit
+naturally alongside the computation of automorphisms of graded
+algebras and Mori dream spaces in~\cite{hkw}. For torsion divisible
+by the characteristic, checking only rational points of $H_X$ can
+miss grading conditions. The equations on characters still make
+sense for the diagonalizable group scheme.
+
+Third, a particular sheaf, complex or morphism imposes further
+conditions. Its symmetries can be much fewer. For instance, the
+factor exchange on $\PP^1\times\PP^1$ transports $\OO(a,b)$ to
+$\OO(b,a)$ and fixes the specified twist only when $a=b$.
+It may still be used for a family of computations containing both
+twists.
+
+\subsection{The degree selection in a direct image}
+Let $f:X\to Y$ have a compatible Cox lift
+$\psi:R_Y\to R_X$ with degree homomorphism $\phi:K_Y\to K_X$.
+This hypothesis is substantive for singular targets \cite{hm}.
+For a $K_X$-graded module $M$ form the $K_Y$-graded module
+\begin{equation}\label{eq:restrict}
+       M^{[\phi]}=\bigoplus_{b\in K_Y}M_{\phi(b)},\qquad
+       s\cdot m=\psi(s)m .
+\end{equation}
+Equal images of two class labels still give two labelled summands.
+In applications one must justify the choice of module representing
+the sheaf and the comparison with the direct image. See
+Ma\'ndziuk~\cite{mandziuk} for the Cox description under geometric
+hypotheses including a smooth target. The following local version
+states exactly the comparison used here.
+
+\begin{proposition}\label{prop:push}
+Suppose homogeneous $g$ give an affine cover $U_g$ of $Y$ on which
+Cox sheafification is degree-zero localization. Suppose the natural
+maps
+\[
+ (M_{\psi(g)})_0\longrightarrow
+ \Gamma(f^{-1}U_g,\widetilde M)
+\]
+are isomorphisms compatible with restriction. Here the subscript
+$\psi(g)$ denotes localization. Then
+$\widetilde{M^{[\phi]}}\simeq f_*\widetilde M$.
+\end{proposition}
+\begin{proof}
+If $g$ has class $b$, degree-zero fractions in
+$(M^{[\phi]})_g$ are represented by $m/g^\ell$ with
+$m\in M_{\ell\phi(b)}$. The transition maps are multiplication
+by $\psi(g)$. The same direct limit computes $(M_{\psi(g)})_0$.
+The comparison maps now glue.
+\end{proof}
+
+For a general open preimage, cover it by affine Cox charts, take
+degree-zero localizations and compute sections as the kernel of the
+first \v Cech differential. This supplies a way to test the comparison
+and handles irrelevant support. With an acyclic cover the higher
+cohomology of the same complex gives the higher direct images on
+the affine target charts. For example, projection of
+$\PP^1\times\PP^1$ onto its first factor sends $\OO(0,-2)$ to zero in
+degree zero, but its first higher direct image is $\OO_{\PP^1}$.
+Selecting homogeneous summands alone cannot produce the latter.
+
+For symmetry of this computation, seek pairs $(g_X,g_Y)$ acting on
+the two rings and satisfying
+\[
+ g_X\psi=\psi g_Y,\qquad \tau_X\phi=\phi\tau_Y .
+\]
+Require compatible module maps, stability of the opens and the
+necessary linearizations. These equations can be imposed by including
+the graph relations $y_j-\psi(y_j)$ in a joint presentation, keeping
+source and target colours separate, and testing the equalities modulo
+the ring ideals. A stable set of affine charts then yields orbits
+of intersections. The transport of a \v Cech component includes the
+sign of the permutation that restores the chart order.
+
+\subsection{A finite map with a computable answer}\label{sec:power}
+On $X=Y=\PP^1\times\PP^1$ let $f_m$ raise all four homogeneous
+coordinates to their $m$th powers, $m\ge1$. Write
+$R_X=\kk[x_0,x_1,y_0,y_1]$. The Cox lift embeds the target ring as
+the subring of $m$th powers of the variables, with $\phi=mI_2$.
+The preimage of each standard product chart is the corresponding
+product chart, so Proposition~\ref{prop:push} applies to
+$M=R_X(a,b)$ with the convention $M_c=(R_X)_{c+(a,b)}$.
+
+Restriction of scalars has a basis of $m^4$ residue monomials, with
+every exponent in $[0,m-1]$. Degree selection retains exactly those
+with $x$-sum congruent to $a$ and $y$-sum congruent to $b$ modulo $m$.
+For exponent $i$ of $x_0$, the exponent of $x_1$ is uniquely the
+least residue of $a-i$. Their sum is $a-m\lfloor(a-i)/m\rfloor$.
+Applying the same argument to $y_0,y_1$ gives
+\begin{equation}\label{eq:power}
+ (f_m)_*\OO_X(a,b)\simeq
+ \bigoplus_{0\le i,j<m}
+ \OO_Y\left(\left\lfloor\frac{a-i}{m}\right\rfloor,
+            \left\lfloor\frac{b-j}{m}\right\rfloor\right).
+\end{equation}
+The geometric rank is $m^2$. For $m=2$ and $a=b=0$ the shifts are
+$(0,0),(-1,0),(0,-1),(-1,-1)$. This proof includes inseparable maps.
+
+The calculation suggests a way to discover the reduction from the
+map itself. For any full-rank monomial inclusion with exponent matrix
+$E$ on equally many variables, a Smith decomposition of $E$ computes
+$\Z^N/E\Z^N$. Multiplication by target monomials preserves the class
+of a source monomial in this group. Thus the source polynomial ring
+splits, as a target module, into the direct sum of its residue classes.
+A quotient or a module inherits the splitting when the defining
+relations are homogeneous for it. The group may have torsion even
+when both Cox gradings are free. In~\eqref{eq:power}, $E=mI_4$ and
+the class selection above is a linear congruence on that finite group.
+Compatible coordinate permutations permute the remaining classes.
+In general a residue class can need several generators. Freeness
+requires its own proof.
+
+\subsection{A test for free images}
+For a finite graded module $N$ over a positively graded target algebra
+$T$ with $T_0=\kk$, take a homogeneous basis of $N/T_+N$ and lift it.
+The resulting map $F\to N$ from a shifted free module is surjective by
+graded Nakayama. If their Hilbert series agree, every graded piece of
+the kernel vanishes. A positive coarsening with finite components
+suffices for this test. Symmetries can be used first in computing the
+fibre and then in comparing Hilbert series. The current \mactwo{}
+implementation uses this freeness test for suitable singly graded
+finite maps. The class selection, joint symmetry search and chart
+tests above describe further algorithms.
+
+\section{Implementation and examples}\label{sec:implementation}
+
+\subsection{Three different outputs}
+The \ms{} implementation has two distinct shortcuts. For a complete
+frame or Hilbert query on a standard graded squarefree quadratic
+initial ideal in at most $63$ variables it can use~\eqref{eq:edge}.
+For a one-shot minimal Betti query without full verification it can
+use~\eqref{eq:interval}. It tests a restricted family of labellings by
+$k$-subsets in colexicographic order or its reverse, with $4\le n\le11$,
+$6\le\binom nk\le63$ and room for a guard bit in each packed weight
+coordinate. It checks homogeneity and the signed adjacent
+transpositions on the actual reduced basis over the input field.
+Failure of a check leads to ordinary rank extraction. A request for
+the complex still constructs the maps.
+
+For the orbit computation, sorting the entries of a weight gives its
+orbit key. Multinomial coefficients give orbit sizes. The code marks
+potential predecessors using Lemma~\ref{lem:hypersimplex}, groups
+columns by weight, and eliminates sparse scalar blocks over the given
+field. The separate Python calculation uses rational projection and
+graph search in place of the subset labelling test. It visits exact
+dependencies recursively and also works over $\Z$.
+
+For complete frames the compiled code can use a further duality test.
+Suppose the frame length equals the codimension $c$. Then
+Auslander--Buchsbaum and the dimension bound on depth imply that
+the ring is Cohen--Macaulay. To certify a domain, find a variable
+$x$ dividing no leading monomial. Multiplication by $x$ is injective
+on standard monomials. If, successively, equations linear in one
+remaining unknown with coefficient a unit times $x$ eliminate $c$
+variables after inverting $x$, the localization is a quotient of a
+Laurent polynomial ring in $\dim R$ variables. Since $x$ is regular,
+this localization still has dimension $\dim R$ by considering a
+top-dimensional component. Thus the kernel is zero and $R$ is a domain.
+For such a ring symmetry of the $h$-vector implies Gorensteinness
+\cite[Theorem 4.4]{stanley}. Indeed the canonical module is torsion
+free of rank one, and the inclusion generated by a nonzero element
+in its lowest degree is an isomorphism by the Hilbert series.
+If $s$ is the degree of the numerator over $(1-t)^N$, dualizing the
+minimal resolution gives $\beta_{i,d}=\beta_{c-i,s-d}$.
+These checks require global information unavailable from a short prefix.
+
+For $\Gr(3,7)$ over $\F_{32003}$, computing the ranks through level
+six requires the frame through level seven, with $9,488,338$
+generators. The next three minimal Betti polynomials after those of
+Theorem~\ref{thm:main} were
+\[
+ 5334t^5+54880t^6,\qquad 283910t^7,\qquad 788557t^8+924t^9.
+\]
+
+\subsection{Reproducing the calculation}\label{sec:repeat}
+Run \texttt{python3 verify.py} beside this manuscript with Python 3.9
+or later. Only the standard library is required. The script generates
+the relations, counts the frame, checks the critical pairs, computes
+the Smith forms and repeats the ranks over $\F_2,\F_3,\F_{32003}$.
+It also checks recognition after shuffling variables with a fixed seed
+and runs both diagonal examples. Triple labels and row classes are
+used only to report results. The reference implementation assumes
+squarefree quadratic terms, four bits per exponent, groups small
+enough to enumerate and unit pivots for the integral quadratic basis.
+
+The \mactwo{} constructor
+\texttt{Grassmannian} takes projective dimensions.
+\begingroup\small
+\begin{verbatim}
+needsPackage "Msolve"
+allowableThreads = 1
+setupMsolve {minimalBetti}
+I = Grassmannian(2,6,CoefficientRing => ZZ/32003)
+N = coker gens I
+minimalBetti(N, LengthLimit => 3)
+C = complex msolveResolution(I, LengthLimit => 4, Threads => 1)
+assert(apply(0..4, i -> rank C_i) == (1,140,2718,26389,163121))
+\end{verbatim}
+\endgroup
+The repository script \texttt{test/neogb/res/grassmannian.m2}
+exercises the raw interface and cross-checks smaller examples.
+
+For the diagonal of Section~\ref{sec:diagonal}, run the following
+in a fresh \mactwo{} process. Each tally gives the multiplicity of
+each individual row class.
+\begingroup\small
+\begin{verbatim}
+D = flatten apply(3, i -> toList(4:apply(3, j -> if i==j then 1 else 0)))
+S = (ZZ/3)[x_0..x_11, Degrees => D, Heft => {1,1,1}]
+I = minors(2, transpose genericMatrix(S,4,3))
+F = res coker gens I
+scan(0..length F, i -> print (i, tally degrees F_i))
+\end{verbatim}
+\endgroup
+
+\clearpage
+\section{What to compute next}\label{sec:future}
+For the next level of the Pl\"ucker example, the first expense to
+address is the representation of the frame itself. One can evaluate
+the weighted recurrence of Section~\ref{sec:frame} in two passes.
+First aggregate the counts at each fine weight, intersect the
+intervals and choose the blocks. Then revisit the ordered states,
+retaining indices only along paths to a requested source or a
+possible reducer. The semigroup filter and the cached ordered
+subproblems give two independent ways to discard paths. The cost
+to measure is the number of states and lifted predecessors that
+survive, including the cost of reconstruction.
+
+For a general Cox computation the corresponding first step is to
+obtain $U$ and certify a subgroup for each operation. Use the largest
+available weight group for Tor dimensions, compatible presentation
+maps for kernels, and the joint stabilizer of the morphism and opens
+for direct images. This separation allows the extra transpose in the
+diagonal example to save work in algebra without ever acting on
+the chosen quotient. It also gives a practical stopping rule for
+symmetry discovery. Once the predicted cost of the remaining rank
+queries is small, compute them with the certified subgroup in hand.
+
+\begin{thebibliography}{99}
+\markboth{Further directions and references}{}
+\small
+\setlength{\itemsep}{3pt}
+\bibitem{adhl} I. Arzhantsev, U. Derenthal, J. Hausen and A. Laface,
+\emph{Cox Rings}, Cambridge Studies in Advanced Mathematics 144,
+Cambridge University Press, 2014.
+\href{https://arxiv.org/abs/1003.4229}{Chapter I, arXiv:1003.4229}.
+\bibitem{bot} M. Bardet, A. Otmani and M. Saeed-Taha,
+\href{https://arxiv.org/abs/1905.00073}{Permutation code equivalence is
+not harder than graph isomorphism when hulls are trivial},
+arXiv:1905.00073.
+\bibitem{begy} J. Bruce, D. Erman, S. Goldstein and J. Yang,
+\href{https://arxiv.org/abs/1711.03513}{Conjectures and computations
+about Veronese syzygies}, arXiv:1711.03513.
+\bibitem{bc} W. Bruns and A. Conca,
+\href{https://arxiv.org/abs/math/0302058}{Gr\"obner bases and
+determinantal ideals}, arXiv:math/0302058.
+\bibitem{emss} B. Er\"ocal, O. Motsak, F.-O. Schreyer and A. Steenpa\ss,
+\href{https://doi.org/10.1016/j.jsc.2015.07.004}{Refined algorithms to
+compute syzygies}, \emph{J. Symbolic Comput.} \textbf{74} (2016), 308--327.
+\bibitem{galetto} F. Galetto,
+\href{https://doi.org/10.1016/j.jsc.2015.05.004}{Propagating weights
+of tori along free resolutions}, \emph{J. Symbolic Comput.}
+\textbf{74} (2016), 1--45.
+\bibitem{characters} F. Galetto,
+\href{https://arxiv.org/abs/2106.14071}{Finite group characters on free
+resolutions}, arXiv:2106.14071.
+\bibitem{hkw} J. Hausen, S. Keicher and R. Wolf,
+\href{https://arxiv.org/abs/1511.05059}{Computing automorphisms of Mori
+dream spaces}, arXiv:1511.05059.
+\bibitem{hm} A. Hochenegger and E. Martinengo,
+\href{https://arxiv.org/abs/1605.06789}{Maps of Mori dream spaces},
+\emph{J. Pure Appl. Algebra} \textbf{222} (2018), 1287--1305.
+\bibitem{hk} Y. Hu and S. Keel,
+\href{https://arxiv.org/abs/math/0004017}{Mori dream spaces and GIT},
+arXiv:math/0004017.
+\bibitem{mandziuk} T. Ma\'ndziuk,
+\href{https://arxiv.org/abs/1703.04794}{Cox rings and algebraic maps},
+\emph{Math. Nachr.} \textbf{292} (2019), 389--401.
+\bibitem{sw} J. Shareshian and M. L. Wachs,
+\href{https://arxiv.org/abs/math/0409054}{Torsion in the matching
+complex and chessboard complex}, arXiv:math/0409054.
+\bibitem{stanley} R. P. Stanley,
+\href{https://doi.org/10.1016/0001-8708(78)90045-2}{Hilbert functions of
+graded algebras}, \emph{Adv. Math.} \textbf{28} (1978), 57--83.
+\end{thebibliography}
+\end{document}
