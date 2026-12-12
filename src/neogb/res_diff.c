@@ -1213,10 +1213,21 @@ int res_diff_compute(
     return res_diff_compute_thru(rd, rd->nlv - 1);
 }
 
+/* In a rank-only computation the low bits of needed select a weight
+ * batch, and the high bit marks columns needed for scalar elimination. */
+enum {
+    RES_DIFF_BATCH_BITS = 6,
+    RES_DIFF_BATCHES = 1 << RES_DIFF_BATCH_BITS,
+    RES_DIFF_KEEP = 128
+};
+
+/* Only one-shot queries may discard degree blocks and intermediate
+ * columns. A live handle keeps a complete, reusable prefix. */
 static int res_diff_compute_prefix(
         res_diff_t *rd,
         const len_t maxlev,
-        const int ranks_only
+        const int ranks_only,
+        uint8_t *const *needed
         )
 {
     len_t i, k, lev, lo, hi;
@@ -1326,6 +1337,16 @@ static int res_diff_compute_prefix(
         for (d = 0; d <= maxd; ++d) {
             const int32_t b = bof[lev][d];
             int32_t n = bof[lev][d+1] - b;
+            if (needed != NULL) {
+                int32_t kept = 0;
+                for (int32_t j = 0; j < n; ++j) {
+                    const int32_t r = bkt[lev][b+j];
+                    if (needed[lev][r]) {
+                        bkt[lev][b+kept++] = r;
+                    }
+                }
+                n = kept;
+            }
             if (n <= 0) {
                 continue;
             }
@@ -1336,16 +1357,62 @@ static int res_diff_compute_prefix(
                     && bof[lev-1][d] == bof[lev-1][d+1]) {
                 continue;
             }
-            if (res_diff_block(rd, lev, bkt[lev]+b, n, pfst[lev], pcnt[lev], lead)) {
+            /* When the selected rows carry a finer grading, different
+             * classes share no columns. Combine small classes and bound
+             * the working set of the large sparse blocks. */
+            int32_t *rows = bkt[lev] + b;
+            if (!needed || n < 4096) {
+                if (res_diff_block(rd, lev, rows, n, pfst[lev], pcnt[lev], lead)) {
+                    goto cleanup;
+                }
+                continue;
+            }
+            int32_t off[RES_DIFF_BATCHES+1] = {0};
+            for (int32_t j = 0; j < n; ++j) {
+                ++off[needed[lev][rows[j]] & ~RES_DIFF_KEEP];
+            }
+            for (int j = 1; j <= RES_DIFF_BATCHES; ++j) {
+                off[j] += off[j-1];
+            }
+            int32_t *order = malloc((size_t)n * sizeof(*order));
+            if (order == NULL) {
                 goto cleanup;
             }
+            for (int32_t j = 0; j < n; ++j) {
+                const int id = needed[lev][rows[j]] & ~RES_DIFF_KEEP;
+                order[off[id-1]++] = rows[j];
+            }
+            int32_t start = 0;
+            for (int j = 0; j < RES_DIFF_BATCHES; ++j) {
+                const int32_t count = off[j] - start;
+                if (count && (count >= 1024 || j+1 == RES_DIFF_BATCHES)) {
+                    if (res_diff_block(rd, lev, order + start, count,
+                                pfst[lev], pcnt[lev], lead)) {
+                        free(order);
+                        goto cleanup;
+                    }
+                    start = off[j];
+                }
+            }
+            free(order);
         }
         free(lead);
         lead = NULL;
+        if (needed != NULL && lev > lo) {
+            /* Intermediate reducers have no further use after this level.
+             * Keep only columns in the requested scalar rank blocks. */
+            for (k = 0; k < f->lv[lev-1].ld; ++k) {
+                if (needed[lev-1][k] && !(needed[lev-1][k] & RES_DIFF_KEEP)) {
+                    res_dpoly_clear(rd->d[lev-1] + k);
+                }
+            }
+        }
     }
 
     ret = 0;
-    rd->thru = hi;
+    if (needed == NULL) {
+        rd->thru = hi;
+    }
 
 cleanup:
     free(lead);
@@ -1391,7 +1458,7 @@ int res_diff_compute_thru(
         const len_t maxlev
         )
 {
-    return res_diff_compute_prefix(rd, maxlev, 0);
+    return res_diff_compute_prefix(rd, maxlev, 0, NULL);
 }
 
 /* --------------------------------------------------------------------- *

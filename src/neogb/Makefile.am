@@ -58,6 +58,7 @@ EXTRA_DIST	=		basis.h \
 								res_minimal.c \
 								res_module.c \
 								res_order.c \
+								res_symmetry.c \
 								meta_data.c \
 								symbol.c \
 								tools.c \

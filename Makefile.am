@@ -176,7 +176,8 @@ neogb_res_module_SOURCES = test/neogb/res/module.c $(res_test_sources)
 neogb_res_quotient_SOURCES = test/neogb/res/quotient.c $(res_test_sources)
 neogb_res_betti_SOURCES = test/neogb/res/betti.c $(res_test_sources)
 neogb_res_minimal_SOURCES = test/neogb/res/minimal.c $(res_test_sources)
-EXTRA_DIST = test/neogb/order/block_reference.m2
+EXTRA_DIST = test/neogb/res/grassmannian.m2 \
+	     test/neogb/order/block_reference.m2
 fglm_build_matrixn_radical_shape_31_SOURCES = test/fglm/build_matrixn_radical-shape-31.c
 fglm_build_matrixn_nonradical_shape_31_SOURCES = test/fglm/build_matrixn_nonradical-shape-31.c
 fglm_build_matrixn_nonradical_radicalshape_31_SOURCES = test/fglm/build_matrixn_nonradical-radicalshape-31.c

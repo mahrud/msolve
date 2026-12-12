@@ -56,6 +56,7 @@
 #include "res_frame.c"   /* Schreyer frame construction */
 #include "res_diff.c"    /* nonminimal differential of the frame */
 #include "res_betti.c"   /* rank extraction, Betti tables, Hilbert numerator */
+#include "res_symmetry.c" /* rank extraction in permutation orbits */
 #include "res_module.c"  /* Groebner bases of submodules of a free module */
 #include "res_minimal.c" /* minimal graded free resolution matrices */
 #include "res_input.c"   /* bounded resolutions of input presentations */

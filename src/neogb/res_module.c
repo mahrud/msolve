@@ -2390,16 +2390,22 @@ static int64_t module_betti_from_frame(
             }
         }
         const int ranks_only = mi != NULL && !verify;
-        if (res_diff_compute_prefix(*rd, nlv-1, ranks_only)) {
+        const int sym = ranks_only ? res_betti_symmetric(bt, *rd) : 0;
+        if (sym < 0) {
             goto cleanup;
         }
-        if (res_diff_verify_thru(*rd, nlv-1-ranks_only, verify != 0, 1)) {
-            fprintf(ERRSTREAM, "The computed differential is not a "
-                    "complex.\n");
-            goto cleanup;
-        }
-        if (res_betti_minimalize(bt, *rd)) {
-            goto cleanup;
+        if (!sym) {
+            if (res_diff_compute_prefix(*rd, nlv-1, ranks_only, NULL)) {
+                goto cleanup;
+            }
+            if (res_diff_verify_thru(*rd, nlv-1-ranks_only, verify != 0, 1)) {
+                fprintf(ERRSTREAM, "The computed differential is not a "
+                        "complex.\n");
+                goto cleanup;
+            }
+            if (res_betti_minimalize(bt, *rd)) {
+                goto cleanup;
+            }
         }
     }
 

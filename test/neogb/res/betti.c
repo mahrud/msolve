@@ -632,6 +632,67 @@ static void res_test_betti_generic_cubics(
             lens, exps, comps, cfs, NULL, 4, 1, 6, ref, 4, 4, 1, 8);
 }
 
+/* Gr(2,6), with the pairs in colexicographic order as in Grassmannian.
+ * Compare orbit ranks with actual scalar elimination, and edge counts
+ * with the explicit frame. Removing one relation breaks the symmetry
+ * while leaving all the remaining equations weight homogeneous. */
+static void res_test_betti_plucker(void)
+{
+    int32_t lens[15], exps[45*15] = {0}, comps[45], cfs[45];
+    int32_t x[6][6], n = 0;
+    for (int j = 1; j < 6; ++j) {
+        for (int i = 0; i < j; ++i) {
+            x[i][j] = n++;
+        }
+    }
+    n = 0;
+    for (int l = 3; l < 6; ++l) {
+        for (int k = 2; k < l; ++k) {
+            for (int j = 1; j < k; ++j) {
+                for (int i = 0; i < j; ++i) {
+                    const int32_t pairs[6] = {
+                        x[i][j], x[k][l], x[i][k], x[j][l], x[i][l], x[j][k]
+                    };
+                    lens[n++] = 3;
+                    for (int t = 0; t < 3; ++t) {
+                        const int u = 3*(n-1) + t;
+                        exps[15*u + pairs[2*t]] = 1;
+                        exps[15*u + pairs[2*t+1]] = 1;
+                        comps[u] = 1;
+                        cfs[u] = t == 1 ? -1 : 1;
+                    }
+                }
+            }
+        }
+    }
+
+    const int32_t primes[] = {2, RES_FC};
+    for (int i = 0; i < 2; ++i) {
+        for (int gens = 14; gens <= 15; ++gens) {
+            for (int minimal = 0; minimal <= 1; ++minimal) {
+                int32_t nl[2], d[2], *tab[2], *num[2];
+                int64_t size[2];
+                for (int verify = 0; verify <= 1; ++verify) {
+                    size[verify] = export_module_betti(malloc, nl+verify, d+verify,
+                            NULL, tab+verify, num+verify, NULL, NULL, NULL, NULL,
+                            NULL, lens, exps, comps, cfs, NULL, primes[i], 0,
+                            NULL, NULL, 15, 1, gens, 0, minimal, verify,
+                            12, 1, 0, 2, 0);
+                }
+                RES_CHECK(size[0] > 0 && size[0] == size[1] && nl[0] == nl[1]
+                        && d[0] == d[1] && memcmp(num[0], num[1],
+                            (d[0]+1)*sizeof(int32_t)) == 0
+                        && memcmp(tab[0], tab[1],
+                            nl[0]*(d[0]+1)*sizeof(int32_t)) == 0,
+                        "the Plucker table and numerator agree with the full frame");
+                for (int j = 0; j < 2; ++j) {
+                    free_module_betti_result_data(free, tab+j, num+j);
+                }
+            }
+        }
+    }
+}
+
 /* Truncation keeps the head of the table, but Hilbert information needs
  * the whole alternating sum and has to be refused. */
 static void res_test_betti_truncation(
@@ -834,6 +895,7 @@ int main(void)
     res_test_betti_frame_invariants();
     res_test_betti_minimalize_twice();
     res_test_betti_generic_cubics();
+    res_test_betti_plucker();
     res_test_betti_truncation();
     res_test_weighted_betti();
     res_test_multigraded_betti();
