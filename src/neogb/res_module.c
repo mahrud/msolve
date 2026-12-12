@@ -1386,6 +1386,17 @@ int64_t export_module_frame(
         const int32_t info_level
         )
 {
+    /* With no truncation the two calls count exactly the same levels.
+     * This also lets a frame query count a quadratic initial ideal
+     * without storing its generators at every level. */
+    if (max_level == 0) {
+        return export_module_betti(mallocp, nlevels, maxdeg, NULL,
+                betti, NULL, NULL, NULL, NULL, NULL, NULL,
+                lens, exps, comps, cfs, row_degs, field_char, mon_order,
+                strat, grading, nr_vars, nr_rows, nr_gens, 0, 0, 0,
+                ht_size, nr_threads, max_nr_pairs, la_option, info_level);
+    }
+
     int64_t nelts = 0;
     module_input_t mi;
     res_frame_t *f = NULL;
@@ -2479,6 +2490,18 @@ int64_t export_module_betti(
     }
     if (res_frame_init(f, mi.gb, bht, mi.rowmd)) {
         goto cleanup;
+    }
+    if (!max_level && !minimal && pdim == NULL && reg == NULL && !verify) {
+        res_betti_t *bt = NULL;
+        nelts = res_betti_edges(&bt, f, mtab != NULL);
+        if (nelts != 0) {
+            if (nelts < 0 || module_export_betti_table(&out, bt, mi.degshift,
+                        bt->nlv, 1, 0)) {
+                nelts = 0;
+            }
+            res_betti_free(&bt);
+            goto cleanup;
+        }
     }
     if (res_frame_complete(f) < 0 || res_frame_verify(f)) {
         goto cleanup;
