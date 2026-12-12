@@ -23,8 +23,11 @@
 
 #include "../msolve/streams.h"
 
-#ifdef HAVE_AVX2
+#if (defined(__x86_64__) || defined(__i386__)) && \
+    ((defined(__GNUC__) && __GNUC__ >= 6) || \
+     (defined(__clang__) && __clang_major__ >= 8))
 #include <immintrin.h>
+#define FR_AVX512
 #endif
 
 /* select_all_pairs() is unused at the moment */
@@ -277,8 +280,6 @@ static len_t zz_equal_lcm_criterion(
         }
     }
     const mpz_t * const ah = &(bs->cf_qq[bs->hm[h][COEFFS]][0]);
-    const len_t evl = bht->evl;
-    const len_t ebl = bht->ebl;
     const exp_t * const et = bht->ev[ps[i].lcm];
     const exp_t * const eh = bht->ev[bs->hm[h][OFFSET]];
     len_t nrm = 0;
@@ -295,12 +296,13 @@ static len_t zz_equal_lcm_criterion(
             /* is the lcm of lm(g[l]) and lm(h) equal to t? */
             const exp_t * const eg = bht->ev[bs->hm[g[l]][OFFSET]];
             len_t v;
-            for (v = 1; v < evl; ++v) {
-                if (v != ebl && (eg[v] > eh[v] ? eg[v] : eh[v]) != et[v]) {
+            for (v = 0; v < bht->ndv; ++v) {
+                const len_t slot = bht->dv[v];
+                if ((eg[slot] > eh[slot] ? eg[slot] : eh[slot]) != et[slot]) {
                     break;
                 }
             }
-            if (v < evl) {
+            if (v < bht->ndv) {
                 continue;
             }
             /* then the pair (g[l], h) must be one of the selected ones */
@@ -538,7 +540,7 @@ static int32_t select_spairs_by_minimal_degree(
     const int odd = (md->fc & (md->fc - 1)) != 0;
     if (md->mnsel == 2147483647 && (md->fc == 2 || (odd
             && md->trace_level == NO_TRACER && md->zz == 0
-            && md->ff_bits >= 8 && md->ff_bits <= 32)) && md->nev == 0
+            && md->ff_bits >= 8 && md->ff_bits <= 32)) && standard_ring_layout(bs->ht)
             && bs->ht->mo == 0 && !bs->ht->boolean) {
         const len_t least = odd ? GFP_SPLIT_LEAST : GF2_SPLIT_LEAST;
         /* Over GF(2) a degree with more than GF2_SPLIT_LEAST pairs is
@@ -923,13 +925,12 @@ typedef struct
     len_t *pos;         /* positions of the lead monomials in bs->lm */
     len_t *rend;        /* the end of the run of the entries of the same
                          * length as the one of the entry */
+    len_t *first;       /* heads and links of the component lists */
     exp_t *ev;          /* exponent vectors of the lead monomials */
     len_t n;
     len_t evl;
-    len_t ebl;
+    const ht_t *ht;
 } fr_red_idx_t;
-
-#define fr_reducer_variable_mask exp_variable_mask
 
 typedef struct
 {
@@ -962,7 +963,7 @@ static void fr_initialize_reducer_index(
     const len_t evl = bs->ht->evl;
     ri->n   = n;
     ri->evl = evl;
-    ri->ebl = bs->ht->ebl;
+    ri->ht = bs->ht;
     ri->sdm = (sdm_t *)malloc((unsigned long)(n + 1) * sizeof(sdm_t));
     ri->vm  = (uint64_t *)malloc((unsigned long)(n + 1) * sizeof(uint64_t));
     ri->pos = (len_t *)malloc((unsigned long)(n + 1) * sizeof(len_t));
@@ -983,9 +984,28 @@ static void fr_initialize_reducer_index(
         const exp_t * const e = bs->ht->ev[bs->hm[k[i].idx][OFFSET]];
         ri->pos[i] = k[i].pos;
         ri->sdm[i] = bs->lm[k[i].pos];
-        ri->vm[i]  = fr_reducer_variable_mask(e, evl, ri->ebl);
+        ri->vm[i]  = variable_mask(e, ri->ht);
         memcpy(ri->ev + (unsigned long)i * evl, e,
                 (unsigned long)evl * sizeof(exp_t));
+    }
+    /* For modules of high rank most divisors of a ring monomial are
+     * in the wrong component. Keep the sorted order within each list.
+     * Ring relations form one shared list, even for a large quotient. */
+    const len_t nc = ri->ht->ncomp;
+    ri->first = NULL;
+    if (nc >= 8 && n >= 64) {
+        ri->first = malloc(((size_t)nc + 1 + n) * sizeof(len_t));
+        if (ri->first != NULL) {
+            len_t * const next = ri->first + nc + 1;
+            for (i = 0; i <= nc; ++i) {
+                ri->first[i] = n;
+            }
+            for (i = n; i-- > 0;) {
+                const len_t c = ri->ev[(size_t)i * evl + ri->ht->cpos];
+                next[i] = ri->first[c];
+                ri->first[c] = i;
+            }
+        }
     }
     free(k);
 }
@@ -996,16 +1016,37 @@ static void fr_free_reducer_index(
 {
     free(ri->sdm);
     free(ri->vm);
+    free(ri->first);
     free(ri->pos);
     free(ri->rend);
     free(ri->ev);
-    ri->sdm = NULL;
-    ri->vm  = NULL;
-    ri->pos = NULL;
-    ri->rend = NULL;
-    ri->ev  = NULL;
-    ri->n   = 0;
+    memset(ri, 0, sizeof(*ri));
 }
+
+#ifdef FR_AVX512
+/* Keep the vector instructions out of the generic kernel. */
+__attribute__((target("avx512f,avx512vl")))
+static uint64_t fr_reducer_candidates_avx512(
+        const fr_red_idx_t * const ri,
+        const len_t l0,
+        const len_t l1,
+        const sdm_t ns,
+        const uint64_t nv
+        )
+{
+    uint64_t bits = 0;
+    const __m512i vv = _mm512_set1_epi64((long long)nv);
+    const __m256i vs = _mm256_set1_epi32((int)ns);
+    for (len_t l = l0; l < l1; l += 8) {
+        const __mmask8 a = _mm512_testn_epi64_mask(
+                _mm512_loadu_si512((const void *)(ri->vm + l)), vv);
+        const __mmask8 c = _mm256_testn_epi32_mask(
+                _mm256_loadu_si256((const __m256i *)(ri->sdm + l)), vs);
+        bits |= (uint64_t)(a & c) << (l - l0);
+    }
+    return bits;
+}
+#endif
 
 /* bit l - l0 is set for each l = l0, ..., l1-1, l1 - l0 <= 64, where the
  * masks of the l-th lead monomial have no bit outside of the complements
@@ -1020,17 +1061,14 @@ static inline uint64_t fr_reducer_candidates(
 {
     len_t l = l0;
     uint64_t bits = 0;
-#if defined(__AVX512F__) && defined(__AVX512VL__)
-    const __m512i vv = _mm512_set1_epi64((long long)nv);
-    const __m256i vs = _mm256_set1_epi32((int)ns);
-    for (; l + 8 <= l1; l += 8) {
-        const __mmask8 a = _mm512_testn_epi64_mask(
-                _mm512_loadu_si512((const void *)(ri->vm + l)), vv);
-        const __mmask8 c = _mm256_testn_epi32_mask(
-                _mm256_loadu_si256((const __m256i *)(ri->sdm + l)), vs);
-        bits |= (uint64_t)(a & c) << (l - l0);
+#ifdef FR_AVX512
+    if (l1 - l0 >= 8 && __builtin_cpu_supports("avx512f")
+            && __builtin_cpu_supports("avx512vl")) {
+        l = l1 - (l1 - l0) % 8;
+        bits = fr_reducer_candidates_avx512(ri, l0, l, ns, nv);
     }
-#elif defined(__AVX2__)
+#endif
+#if defined(__AVX2__)
     /* eight entries at a time: the masks of the variables in two halves of
      * four 64-bit lanes, the divisor masks in 32-bit lanes */
     const __m256i vv = _mm256_set1_epi64x((long long)nv);
@@ -1071,6 +1109,20 @@ static inline uint64_t fr_reducer_candidates(
     return bits;
 }
 
+#undef FR_AVX512
+
+/* Exact test for a candidate that passed both masks. */
+static inline int fr_reducer_divides(
+        const fr_red_idx_t * const ri,
+        const len_t l,
+        const exp_t * const e
+        )
+{
+    const exp_t * const f = ri->ev + (size_t)l * ri->evl;
+    return component_divides(e, f, ri->ht->cpos)
+        && exp_is_multiple(e, f, ri->evl);
+}
+
 /* returns the position of the reducer of the monomial with exponents e
  * and short divisor mask ms in bs->lm plus one, 0 if it is not divisible
  * by any lead monomial of bs. Does not change any data, so it can be
@@ -1084,9 +1136,8 @@ static len_t fr_search_reducer(
     len_t l0;
 
     const len_t n     = ri->n;
-    const len_t evl   = ri->evl;
     const sdm_t ns    = ~ms;
-    const uint64_t nv = ~fr_reducer_variable_mask(e, evl, ri->ebl);
+    const uint64_t nv = ~variable_mask(e, ri->ht);
 
     for (l0 = 0; l0 < n; l0 += 64) {
         uint64_t bits = fr_reducer_candidates(ri, l0,
@@ -1094,8 +1145,7 @@ static len_t fr_search_reducer(
         while (bits != 0) {
             const len_t l = l0 + (len_t)__builtin_ctzll(bits);
             bits &= bits - 1;
-            const exp_t * const f = ri->ev + (unsigned long)l * evl;
-            if (exp_is_multiple(e, f, evl)) {
+            if (fr_reducer_divides(ri, l, e)) {
                 return ri->pos[l] + 1;
             }
         }
@@ -1144,25 +1194,63 @@ static len_t fr_new_terms_of_multiple(
  * fr_find_reducer() */
 #define FR_TIES 8
 
-static inline len_t fr_find_reducer(
+/* Merge by index to preserve both the shortest-reducer preference
+ * and the order in which ties are considered. A column in component
+ * zero can only be reduced by another ring term. */
+static inline len_t fr_component_reducers(
+        len_t *cand,
         const bs_t * const bs,
         const fr_red_idx_t * const ri,
         const hm_t m,
         const ht_t * const sht
         )
 {
-    /* the divisors of the shortest length, up to FR_TIES of them; of
-     * these the one whose multiple adds the fewest monomials new to the
-     * matrix, ties to the newest one. Which of equally short reducers is
-     * best differs from system to system (the newest one, the oldest
-     * one), the number of new monomials decides it for each column. */
-    len_t l0, k;
+    const exp_t * const e = sht->ev[m];
+    const len_t c = e[ri->ht->cpos];
+    const len_t * const next = ri->first + ri->ht->ncomp + 1;
+    const sdm_t ns = ~sht->hd[m].sdm;
+    const uint64_t nv = ~variable_mask(e, ri->ht);
+    len_t i = ri->first[c];
+    len_t j = c == 0 ? ri->n : ri->first[0];
+    len_t nc = 0, clen = 0;
+    while (i < ri->n || j < ri->n) {
+        const len_t l = i < j ? i : j;
+        if (i < j) {
+            i = next[i];
+        } else {
+            j = next[j];
+        }
+        if ((ri->sdm[l] & ns) || (ri->vm[l] & nv)) {
+            continue;
+        }
+        const len_t len = bs->hm[bs->lmps[ri->pos[l]]][LENGTH];
+        if (nc > 0 && len != clen) {
+            break;
+        }
+        if (fr_reducer_divides(ri, l, e)) {
+            clen = len;
+            cand[nc++] = ri->pos[l];
+            if (nc == FR_TIES || sht->cl != NULL) {
+                break;
+            }
+        }
+    }
+    return nc;
+}
+
+static inline len_t fr_shortest_reducers(
+        len_t *cand,
+        const bs_t * const bs,
+        const fr_red_idx_t * const ri,
+        const hm_t m,
+        const ht_t * const sht
+        )
+{
+    len_t l0;
     const len_t n     = ri->n;
-    const len_t evl   = ri->evl;
     const sdm_t ns    = ~sht->hd[m].sdm;
     const exp_t *e    = sht->ev[m];
-    const uint64_t nv = ~fr_reducer_variable_mask(e, evl, ri->ebl);
-    len_t cand[FR_TIES];
+    const uint64_t nv = ~variable_mask(e, ri->ht);
     len_t nc = 0, clen = 0;
     /* the entries are sorted by the length of their elements: past the
      * run of the length of the first divisor there is no tie */
@@ -1173,12 +1261,10 @@ static inline len_t fr_find_reducer(
         while (bits != 0 && nc < FR_TIES) {
             const len_t l = l0 + (len_t)__builtin_ctzll(bits);
             bits &= bits - 1;
-            const exp_t * const f = ri->ev + (unsigned long)l * evl;
-            if (exp_is_multiple(e, f, evl)) {
+            if (fr_reducer_divides(ri, l, e)) {
                 const len_t len = bs->hm[bs->lmps[ri->pos[l]]][LENGTH];
                 if (nc > 0 && len != clen) {
-                    l0 = lim;
-                    break;
+                    return nc;
                 }
                 if (nc == 0) {
                     lim = ri->rend[l];
@@ -1188,12 +1274,34 @@ static inline len_t fr_find_reducer(
             }
         }
     }
+    return nc;
+}
+
+static inline len_t fr_find_reducer(
+        const bs_t * const bs,
+        const fr_red_idx_t * const ri,
+        const hm_t m,
+        const ht_t * const sht
+        )
+{
+    if (sht->cl != NULL && ri->first == NULL) {
+        return fr_search_reducer(ri, sht->hd[m].sdm, sht->ev[m]);
+    }
+    /* the divisors of the shortest length, up to FR_TIES of them; of
+     * these the one whose multiple adds the fewest monomials new to the
+     * matrix, ties to the newest one. Which of equally short reducers is
+     * best differs from system to system (the newest one, the oldest
+     * one), the number of new monomials decides it for each column. */
+    len_t cand[FR_TIES];
+    const len_t nc = ri->first != NULL
+        ? fr_component_reducers(cand, bs, ri, m, sht)
+        : fr_shortest_reducers(cand, bs, ri, m, sht);
     if (nc <= 1) {
         return nc == 0 ? 0 : cand[0] + 1;
     }
-    exp_t em[evl];
+    exp_t em[ri->evl];
     len_t best = cand[0], bn = (len_t)-1;
-    for (k = 0; k < nc; ++k) {
+    for (len_t k = 0; k < nc; ++k) {
         const len_t c = fr_new_terms_of_multiple(bs->hm[bs->lmps[cand[k]]],
                 m, sht, bs->ht, em, bn);
         if (c < bn) {
@@ -1405,6 +1513,9 @@ static len_t search_reducer(
                 continue;
             }
             const exp_t * const f = ri->ev + (unsigned long)l * evl;
+            if (!component_divides(e, f, bs->ht->cpos)) {
+                continue;
+            }
             for (k = 0; k < evl; ++k) {
                 if (e[k] < f[k]) {
                     break;
@@ -1815,6 +1926,7 @@ static inline int64_t rdc_lookup(
         }
         const hm_t * const b = bs->hm[bs->lmps[i]];
         if (b[LENGTH] <= clen
+                && component_divides(e, bs->ht->ev[b[OFFSET]], bs->ht->cpos)
                 && exp_is_multiple(e, bs->ht->ev[b[OFFSET]], evl)) {
             return -1;
         }

@@ -1453,7 +1453,8 @@ static void sg_reducer_index(
     const len_t evl = bht->evl;
     ri->n   = n;
     ri->evl = evl;
-    ri->ebl = bht->ebl;
+    ri->ht = bht;
+    ri->first = NULL;
     ri->sdm = (sdm_t *)malloc((unsigned long)(n + 1) * sizeof(sdm_t));
     ri->vm  = (uint64_t *)malloc((unsigned long)(n + 1) * sizeof(uint64_t));
     ri->pos = (len_t *)malloc((unsigned long)(n + 1) * sizeof(len_t));
@@ -1464,7 +1465,7 @@ static void sg_reducer_index(
         const exp_t * const e = bht->ev[lm];
         ri->pos[i] = i;
         ri->sdm[i] = bht->hd[lm].sdm;
-        ri->vm[i]  = fr_reducer_variable_mask(e, evl, ri->ebl);
+        ri->vm[i]  = variable_mask(e, bht);
         memcpy(ri->ev + (unsigned long)i * evl, e,
                 (unsigned long)evl * sizeof(exp_t));
     }
@@ -1478,7 +1479,7 @@ static void sg_sort_columns(
         ht_t *sht
         )
 {
-    if (sht->ebl == 0 && sht->mo == 0 && !sht->boolean && n >= 4096) {
+    if (sht->nbl == 1 && sht->mo == 0 && !sht->boolean && n >= 4096) {
         sort_columns_by_keys(hcm, n, sht, 0, sg_col_cmp);
     } else {
         sort_r(hcm, (unsigned long)n, sizeof(hi_t), sg_col_cmp, sht);
@@ -4361,7 +4362,7 @@ static int sig_f4_applicable(
         && md->fc > 2 && md->fc < ((uint64_t)1 << 62)
         && (md->fc < ((uint64_t)1 << 31)
                 || (md->ff_bits == 64 && md->trace_level == NO_TRACER))
-        && md->nev == 0 && bs->ht->mo == 0
+        && standard_ring_layout(bs->ht) && bs->ht->mo == 0
         && !bs->ht->boolean
         && (md->ff_bits == 8 || md->ff_bits == 16 || md->ff_bits == 32
                 || md->ff_bits == 64)
