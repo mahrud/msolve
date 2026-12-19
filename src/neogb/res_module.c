@@ -1633,6 +1633,87 @@ static int64_t export_resolution_data(
     return nterms;
 }
 
+/* A homogeneous presentation splits, after graded changes of basis,
+ * into a minimal presentation and redundant columns. The latter give
+ * free kernel generators in the degrees of those columns. The former
+ * needs precisely the degrees in homological level 2 of the cokernel's
+ * minimal Betti table. Hence a graph basis through the larger of these
+ * degrees generates the kernel, even if higher degrees change its
+ * Gröbner basis. Look for the quadratic trinomials that occur in
+ * Plücker presentations, where the Betti calculation can use symmetry. */
+static int input_syzygy_degree_bound(
+        int32_t *degree_bound,
+        const int32_t *lens,
+        const int32_t *exps,
+        const int32_t *comps,
+        const void *cfs,
+        const int32_t *row_degs,
+        const uint32_t field_char,
+        const int32_t mon_order,
+        const res_strat_t *strat,
+        const int32_t nr_vars,
+        const int32_t nr_gens,
+        const int32_t ht_size,
+        const int32_t nr_threads,
+        const int32_t max_nr_pairs,
+        const int32_t la_option
+        )
+{
+    /* Match the variable range of res_action_find. This is a cost
+     * heuristic only. The degree bound comes from exact ranks over
+     * the input field even when no symmetry can be certified. */
+    if (nr_vars < 6 || nr_vars > 63 || nr_gens < 3
+            || field_char < 2 || field_char > INT32_MAX
+            || mon_order != 0 || la_option < 0 || la_option > 2) {
+        return 0;
+    }
+    for (int32_t i = 0; i < nr_gens; ++i) {
+        if (lens[i] != 3) {
+            return 0;
+        }
+    }
+    for (size_t t = 0; t < (size_t)nr_gens * 3; ++t) {
+        int32_t degree = 0;
+        for (int32_t j = 0; j < nr_vars; ++j) {
+            const int32_t e = exps[t * (size_t)nr_vars + (size_t)j];
+            if (e != 0 && e != 1) {
+                return 0;
+            }
+            degree += e;
+        }
+        if (degree != 2) {
+            return 0;
+        }
+    }
+
+    int32_t nlevels = 0, maxdeg = 0, shift = 0;
+    int32_t *betti = NULL;
+    const int64_t result = export_module_betti(malloc, &nlevels, &maxdeg,
+            &shift, &betti, NULL, NULL, NULL, NULL, NULL, NULL, lens, exps,
+            comps, cfs, row_degs, field_char, mon_order, strat, NULL, nr_vars,
+            1, nr_gens, 2, 1, 0, ht_size, nr_threads, max_nr_pairs, la_option, 0);
+    if (result <= 0 || betti == NULL) {
+        free_module_betti_result_data(free, &betti, NULL);
+        return 0;
+    }
+    int32_t degree = 2;
+    if (nlevels > 2) {
+        const size_t width = (size_t)maxdeg + 1;
+        for (int32_t d = maxdeg; d > degree; --d) {
+            if (betti[2 * width + (size_t)d] != 0) {
+                degree = d;
+                break;
+            }
+        }
+    }
+    free_module_betti_result_data(free, &betti, NULL);
+    if (shift > INT32_MAX - degree) {
+        return 0;
+    }
+    *degree_bound = degree + shift;
+    return 1;
+}
+
 /* --- syzygies of the input generators -------------------------------- *
  *
  * The graph module trick.  Adjoin one new component per input generator
@@ -1662,7 +1743,7 @@ static int64_t module_syz_of_input(
         const int32_t mon_order,
         const res_strat_t * const strat,
         const res_grading_t * const grading,
-        const res_stop_t * const stop,
+        const res_stop_t *stop,
         const res_quot_t * const quot,
         const int32_t nr_vars,
         const int32_t nr_rows,
@@ -1673,6 +1754,7 @@ static int64_t module_syz_of_input(
         const int32_t la_option,
         const int32_t info_level,
         const int32_t max_level,
+        const int generators_only,
         int32_t *kernel_rank
         )
 {
@@ -1695,6 +1777,10 @@ static int64_t module_syz_of_input(
         return 0;
     }
 
+    if (lens == NULL) {
+        fprintf(ERRSTREAM, "Missing generator lengths.\n");
+        return 0;
+    }
     if ((uint64_t)nr_rows + (uint64_t)nr_gens > EXP_MAX) {
         fprintf(ERRSTREAM, "The graph module has more components than the "
                 "exponent table can represent.\n");
@@ -1722,6 +1808,10 @@ static int64_t module_syz_of_input(
             goto cleanup;
         }
     }
+    if (nt > 0 && (exps == NULL || comps == NULL || cfs == NULL)) {
+        fprintf(ERRSTREAM, "Missing sparse module input.\n");
+        goto cleanup;
+    }
     for (t = 0; t < nt; ++t) {
         if (comps[t] < 1 || comps[t] > nr_rows) {
             fprintf(ERRSTREAM, "Term %ld has component %d, outside the range "
@@ -1738,6 +1828,21 @@ static int64_t module_syz_of_input(
             || (uint64_t)nr2 > SIZE_MAX / glen / sizeof(int32_t)) {
         fprintf(ERRSTREAM, "The graph module is too large to allocate.\n");
         goto cleanup;
+    }
+
+    /* Explicit limits describe the graph computation itself. Preserve
+     * those semantics even when the caller only needs generators. */
+    res_stop_t inferred = res_stop_none();
+    int32_t degree_bound;
+    if (generators_only && max_level == 2 && nr_rows == 1
+            && grading == NULL && quot == NULL
+            && (stop == NULL || (stop->max_degree == NULL
+                    && stop->syz_limit <= 0 && stop->syz_rows <= 0))
+            && input_syzygy_degree_bound(&degree_bound, lens, exps, comps,
+                cfs, row_degs, field_char, mon_order, strat, nr_vars,
+                nr_gens, ht_size, nr_threads, max_nr_pairs, la_option)) {
+        inferred.max_degree = &degree_bound;
+        stop = &inferred;
     }
 
     lens2  = (int32_t *)malloc((unsigned long)nr_gens * sizeof(int32_t));
@@ -2055,7 +2160,7 @@ int64_t export_module_resolution(
         return 0;
     }
 
-    if (syz_of == RES_SYZ_OF_INPUT) {
+    if (syz_of == RES_SYZ_OF_INPUT || syz_of == RES_SYZ_GENERATORS_OF_INPUT) {
         if (strat != NULL
                 && (strat->base != RES_MORD_POT || strat->pos != RES_POS_DOWN)) {
             fprintf(ERRSTREAM, "Input syzygies require position over term "
@@ -2072,7 +2177,8 @@ int64_t export_module_resolution(
                 dlen, dexp, dcomp, dcf, lens, exps, comps, cfs, row_degs,
                 NULL, field_char, mon_order, strat, grading, stop, quot, nr_vars,
                 nr_rows, nr_gens, ht_size, nr_threads, max_nr_pairs,
-                la_option, info_level, max_level == 0 ? 2 : max_level, NULL);
+                la_option, info_level, max_level == 0 ? 2 : max_level,
+                syz_of == RES_SYZ_GENERATORS_OF_INPUT, NULL);
     }
     if (syz_of != RES_SYZ_OF_GB) {
         fprintf(ERRSTREAM, "Unknown syzygy flavour %d.\n", syz_of);

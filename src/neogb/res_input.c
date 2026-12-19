@@ -290,7 +290,8 @@ int64_t export_module_input_resolution(
                 cur->comps, cur->cfs, rows->mdegs, cur->mdegs, field_char,
                 mon_order, strat, grading, NULL, quot, nr_vars, rows->rank,
                 cur->rank, ht_size, nr_threads, max_nr_pairs,
-                la_option == 0 ? 2 : la_option, info_level, 2, &kernel.rank);
+                la_option == 0 ? 2 : la_option, info_level, 2,
+                0 /* full graph basis */, &kernel.rank);
         kernel.lens = dl;
         kernel.exps = de;
         kernel.comps = dc;

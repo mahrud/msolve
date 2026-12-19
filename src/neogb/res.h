@@ -400,8 +400,16 @@ void free_module_frame_result_data(
  *                      vanishes.  This requires RES_MORD_POT and
  *                      RES_POS_DOWN (also the default strategy).
  *                      Here d_1 is the input matrix itself.
+ *    RES_SYZ_GENERATORS_OF_INPUT
+ *                      Also resolves the input matrix. For squarefree
+ *                      quadratic trinomials in the standard grading, a
+ *                      Betti degree bound can let the graph computation
+ *                      stop once it generates the kernel. The columns
+ *                      of d_2 need not be a Gröbner basis. An explicit
+ *                      stop condition has the same meaning as in
+ *                      RES_SYZ_OF_INPUT.
  *
- *  In both cases the result is a complex of free modules
+ *  In all three modes the result is a complex of free modules
  *
  *      F_0 <-- F_1 <-- ... <-- F_{nlevels-1},
  *
@@ -423,29 +431,28 @@ void free_module_frame_result_data(
  *  syzygy matrix and 0 runs to completion.  There is no level that is
  *  always enough: the complex reported here is the nonminimal one and can
  *  run past nr_vars, unlike the minimal resolution Hilbert's syzygy
- *  theorem bounds. RES_SYZ_OF_INPUT accepts max_level at most 2 here.
+ *  theorem bounds. Both input modes accept max_level at most 2 here.
  *  To continue resolving the input, use export_module_input_resolution.
  *
  *  verify != 0 additionally runs the exact d o d = 0 check of
  *  res_diff_verify over the whole complex, refusing to report a result
  *  that is not a complex.  It costs several times the resolution itself,
- *  so it is a request, not the default.  It has no effect on
- *  RES_SYZ_OF_INPUT, where d_1 o d_2 = 0 is structural: a column is
+ *  so it is a request, not the default. In the two input modes,
+ *  d_1 o d_2 = 0 is structural: a column is
  *  reported only once every one of its terms has been seen to sit in the
  *  adjoined components, and that is exactly the statement that its
  *  original components cancel.  A row bound breaks that -- see stop below.
  *
- *  The differential is the *nonminimal* one: its ranks are the frame
- *  ranks of export_module_frame, not the minimal Betti numbers.
+ *  The differential may be nonminimal. In RES_SYZ_OF_GB its ranks
+ *  are the frame ranks of export_module_frame.
  *
- *  stop asks for less than the whole thing; see res_stop_t.  All three
- *  fields reach RES_SYZ_OF_INPUT, and what they mean here is:
+ *  stop asks for less than the whole thing; see res_stop_t. All three
+ *  fields apply to the input modes:
  *
  *    max_degree  a ceiling on the degree of the Gröbner basis the
- *                syzygies are read off, so on the graph module for
- *                RES_SYZ_OF_INPUT and on the presentation itself for
- *                RES_SYZ_OF_GB.  What comes back is then a truncation of
- *                the complex rather than the complex.
+ *                syzygies are read off, so on the graph module in the
+ *                input modes and on the presentation for RES_SYZ_OF_GB.
+ *                This can truncate the complex.
  *
  *    syz_limit   stops as soon as that many syzygies are known and
  *                reports that many.  It is a genuine early stop, not a
@@ -453,17 +460,17 @@ void free_module_frame_result_data(
  *                the basis has picked up and quits.  A round is always
  *                finished, so more than syz_limit of them can turn up at
  *                once, and the extras are dropped rather than reported.
- *                Only RES_SYZ_OF_INPUT counts anything.
+ *                Only the input modes count syzygies.
  *
  *    syz_rows    projects each column of d_2 onto the first syz_rows
  *                generators of F_1 and drops the columns that become
  *                zero, so ranks[2] can come back smaller.  The result is
  *                a submatrix of the syzygy matrix and *not* a complex;
  *                verify is ignored, as it would have to be.  Only
- *                RES_SYZ_OF_INPUT projects anything.
+ *                the input modes project syzygies.
  *
  *  quot makes the ring a quotient S/J; see res_quot_t. This entry point
- *  supports quot with RES_SYZ_OF_INPUT and returns the caller's matrix
+ *  supports quot in both input modes and returns the caller's matrix
  *  together with its syzygies over S/J.
  *
  *  All six arrays are allocated with mallocp and released by
@@ -475,9 +482,13 @@ void free_module_frame_result_data(
  *  d_1 is nonzero.
  * --------------------------------------------------------------------- */
 
+/* Clients can test for the new input mode at compile time. */
+#define RES_HAS_SYZ_GENERATORS_OF_INPUT 1
+
 typedef enum {
-    RES_SYZ_OF_GB    = 0,
-    RES_SYZ_OF_INPUT = 1
+    RES_SYZ_OF_GB               = 0,
+    RES_SYZ_OF_INPUT            = 1,
+    RES_SYZ_GENERATORS_OF_INPUT = 2
 } res_syz_t;
 
 int64_t export_module_resolution(

@@ -393,9 +393,11 @@ void res_check_resolution(
     }
     RES_CHECK(okd, "every free module is generated in the expected degrees");
 
-    const uint32_t pt1[8] = {2, 3, 5, 7, 11, 13, 17, 19};
-    const uint32_t pt2[8] = {9161, 421, 30011, 7, 12289, 251, 4099, 65};
-    RES_CHECK(res_composite_is_zero(&r, nv, pt1)
+    const uint32_t pt1[] = {2, 3, 5, 7, 11, 13, 17, 19, 23, 29};
+    const uint32_t pt2[] = {9161, 421, 30011, 7, 12289, 251, 4099, 65, 821, 31};
+    RES_CHECK((size_t)nv <= sizeof(pt1) / sizeof(*pt1)
+            && (size_t)nv <= sizeof(pt2) / sizeof(*pt2)
+            && res_composite_is_zero(&r, nv, pt1)
             && res_composite_is_zero(&r, nv, pt2),
             "the differential composes to zero");
 
